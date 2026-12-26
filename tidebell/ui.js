@@ -1,0 +1,261 @@
+{
+const G = Tidebell, $ = id => document.getElementById(id), KEY = 'tidebell.v1', Z = 50;
+const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const NAMES = { timber: 'Timber', stone: 'Stone', kelp: 'Kelp', pearl: 'Pearls' };
+let S, mode = null, undo = [], timer = 0, viewer = 0, crabHex = null, fresh = '', drawnTide = -1, turnId = 0, curtain = false;
+let prefs = { sound: true, speed: 650, seats: [{ name: 'You', kind: 'human' }, { name: 'Marlow', kind: 'bot' }, { name: 'Odette', kind: 'bot' }, { name: 'Finch', kind: 'bot' }], target: 12, level: 'sharp' };
+
+const store = () => { try { localStorage.setItem(KEY, JSON.stringify({ S, prefs })); } catch {} };
+const color = p => Art.COLORS[S.players[p].color].c;
+const human = p => !S.players[p].bot;
+const myTurn = () => human(S.turn) && S.phase !== 'over' && !S.offer && !curtain;
+const costs = (c, have) => `<span class="cost">${c.map((n, i) => n ? `<span class="${have && have[i] < n ? 'short' : ''}">${n}${Art.icon(i)}</span>` : '').join('')}</span>`;
+
+/* ---- Sound: a soft bell made in the browser ---- */
+let ac;
+function chime(...notes) {
+  if (!prefs.sound || !ac) return;
+  notes.forEach((f, i) => [1, 2.76].forEach((k, j) => {
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .11;
+    o.frequency.value = f * k;
+    g.gain.setValueAtTime(.09 / (1 + j * 3), t); g.gain.exponentialRampToValueAtTime(.0001, t + .7);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .75);
+  }));
+}
+addEventListener('pointerdown', () => { try { ac ??= new AudioContext(); ac.resume(); } catch {} });
+
+/* ---- Moves ---- */
+function move(m) {
+  const snap = JSON.stringify(S), who = S.turn, was = S.phase;
+  if (!G.act(S, m)) return false;
+  fresh = m.t === 'walk' ? 'e' + m.e : m.t === 'hut' || m.t === 'light' ? 'v' + m.v : '';
+  after(m, who, was, snap);
+  return true;
+}
+function after(m, who, was, snap) {
+  if (m.t === 'end' || was === 'setupWalk') turnId++;
+  if (snap && ['walk', 'hut', 'light', 'commission', 'harbour', 'swap'].includes(m.t) && (was === 'main' || was === 'setupHut') && S.turn === who) undo.push(snap); else undo = [];
+  mode = null; crabHex = null;
+  if (S.phase === 'over') chime(523, 659, 784, 1047);
+  else if (m.t === 'end') S.tide === 0 ? chime(196, 185) : human(S.turn) ? chime(659, 880) : 0;
+  else if (m.t !== 'ask') chime(m.t === 'walk' ? 392 : 523);
+  const humans = S.players.filter(p => !p.bot).length;
+  if (human(S.turn) && S.turn !== viewer) { if (humans > 1 && S.phase !== 'over') curtain = true; else viewer = S.turn; }
+  next();
+}
+function next() {
+  clearTimeout(timer);
+  store(); render();
+  if (S.phase === 'over') return showWin();
+  if (curtain) return showCurtain();
+  if (S.offer) return showOffer();
+  if (!human(S.turn)) timer = setTimeout(() => {
+    const who = S.turn, was = S.phase, m = G.botStep(S);
+    fresh = m.t === 'walk' ? 'e' + m.e : m.t === 'hut' || m.t === 'light' ? 'v' + m.v : '';
+    after(m, who, was, null);
+  }, prefs.speed);
+}
+
+/* ---- Drawing ---- */
+function render() {
+  const me = S.players[viewer], mine = myTurn() && S.turn === viewer, main = mine && S.phase === 'main';
+  const chip = n => n === 0 ? Art.crabIcon : n;
+  $('tides').innerHTML = S.tide === null ? '<span>Set up your first huts</span>' :
+    `<span>Tide</span><span class="tide now ${drawnTide !== turnId ? 'pop' : ''}">${chip(S.tide)}</span><span>Coming</span>${S.next.map(n => `<span class="tide">${chip(n)}</span>`).join('')}`;
+  $('players').style.setProperty('--n', S.players.length);
+  $('players').innerHTML = S.players.map((p, i) => {
+    const n = G.sum(p.res);
+    return `<div class="pl ${i === S.turn ? 'on' : ''}" style="--c:${color(i)}"><i></i><b>${esc(p.name)}</b><span class="big">${p.pts}<small> / ${S.target}</small></span><small>${n} card${n === 1 ? '' : 's'}</small></div>`;
+  }).join('');
+  $('status').textContent = status();
+  $('commissions').innerHTML = S.board.map((c, i) => {
+    const k = G.COMMISSIONS[c], ok = main && !S.delivered && G.has(me.res, k.cost);
+    return `<button class="com" data-com="${i}" ${ok ? '' : 'disabled'}><b>${k.name}<span class="big">+${k.pts}</span></b>${costs(k.cost, me.res)}</button>`;
+  }).join('');
+  $('log').innerHTML = S.log.slice(-40).reverse().map(l => `<li><b>${esc(S.players[l.p].name)}</b> ${esc(l.t)}</li>`).join('');
+  $('hand').innerHTML = G.RES.map((r, i) => `<div class="card ${curtain || me.res[i] ? '' : 'zero'}" style="background:${Art.CARD[i]}">${Art.icon(i)}<span class="big">${curtain ? '?' : me.res[i]}</span>${NAMES[r]}</div>`).join('');
+  const can = { walk: G.walkSpots, hut: G.hutSpots, light: G.lightSpots };
+  $('actions').innerHTML = [['walk', 'Boardwalk'], ['hut', 'Hut'], ['light', 'Lighthouse']].map(([k, n]) =>
+    `<button data-mode="${k}" class="${mode === k ? 'sel' : ''}" ${main && G.has(me.res, G.COST[k]) && can[k](S, viewer).length ? '' : 'disabled'}>${n}${costs(G.COST[k])}</button>`).join('') +
+    `<button id="b-trade" ${main && G.sum(me.res) ? '' : 'disabled'}>Trade</button><button id="b-undo" ${undo.length && mine ? '' : 'disabled'}>Undo</button><button id="b-end" class="go" ${main ? '' : 'disabled'}>End turn</button>`;
+  const vs = crabHex === null ? [] : G.victims(S, crabHex, S.turn);
+  $('picker').innerHTML = vs.map(v => `<button data-victim="${v}">Take a card from ${esc(S.players[v].name)}</button>`).join('');
+  drawBoard(mine);
+  document.querySelector('header').dataset.round = S.round;
+}
+function status() {
+  const n = S.players[S.turn].name, you = human(S.turn) && S.players.filter(p => !p.bot).length === 1;
+  if (S.phase === 'over') return `${S.players[S.winner].name} won with ${S.players[S.winner].pts} points`;
+  if (!human(S.turn)) return `${n} is ${S.phase.startsWith('setup') ? 'settling in' : 'playing'}`;
+  const w = you ? '' : n + ': ';
+  if (S.phase === 'setupHut') return w + (S.order.length > S.players.length ? 'Place your first hut' : 'Place your second hut. Its tiles give your starting cards');
+  if (S.phase === 'setupWalk') return w + 'Lay a boardwalk from that hut';
+  if (S.phase === 'crab') return w + (crabHex === null ? 'The crab is out! Send it to block a tile' : 'Who loses a card?');
+  if (mode) return w + { walk: 'Pick where the boardwalk goes', hut: 'Pick a corner for your hut', light: 'Pick a hut to upgrade' }[mode];
+  return w + 'Your turn. Build, trade, deliver or end turn';
+}
+function drawBoard(mine) {
+  const T = G.topo(S), P = o => [o.x * Z, o.y * Z];
+  const xs = T.V.map(v => v.x * Z), ys = T.V.map(v => v.y * Z), pad = 48;
+  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
+  $('board').setAttribute('viewBox', `${x0} ${y0} ${Math.max(...xs) + pad - x0} ${Math.max(...ys) + pad - y0}`);
+  let o = T.H.map(h => `<polygon points="${Art.pts(h.x * Z, h.y * Z, 68)}" fill="#1c95a6"/>`).join('') +
+    T.H.map(h => `<polygon points="${Art.pts(h.x * Z, h.y * Z, 58)}" fill="#46b9bd"/>`).join('');
+  for (const v of S.piers) { // piers point away from land
+    const V = T.V[v]; let dx = 0, dy = 0;
+    for (const h of V.hexes) { dx += V.x - T.H[h].x; dy += V.y - T.H[h].y; }
+    const l = Math.hypot(dx, dy) || 1;
+    o += Art.pier(V.x * Z, V.y * Z, dx / l, dy / l);
+  }
+  o += S.hexes.map((h, i) => Art.tile(h, ...P(T.H[i]), h.num ? G.COPIES(h.num) : 0)).join('');
+  const newTide = S.tide !== null && drawnTide !== turnId;
+  if (S.tide) S.hexes.forEach((h, i) => { if (h.num === S.tide && i !== S.crab) o += `<polygon class="glow" points="${Art.pts(...P(T.H[i]), 45)}" ${newTide ? '' : 'style="animation:none;opacity:.35"'}/>`; });
+  S.edges.forEach((p, e) => {
+    if (p === null) return;
+    const [x1, y1] = P(T.V[T.E[e].a]), [x2, y2] = P(T.V[T.E[e].b]), k = .14, L = `x1="${x1 + (x2 - x1) * k}" y1="${y1 + (y2 - y1) * k}" x2="${x2 - (x2 - x1) * k}" y2="${y2 - (y2 - y1) * k}"`;
+    o += `<g class="${fresh === 'e' + e ? 'new' : ''}"><line ${L} stroke="${Art.INK}" stroke-width="13" stroke-linecap="round"/><line ${L} stroke="${color(p)}" stroke-width="8.500" stroke-linecap="round"/><line ${L} stroke="${Art.INK}" stroke-opacity=".35" stroke-width="8.500" stroke-dasharray="1.500 5"/></g>`;
+  });
+  for (const b of S.bells) o += Art.at(...P(T.V[b.v]), .85, Art.bell(b.owner === null ? '' : color(b.owner)));
+  { const [x, y] = P(T.H[S.crab]); o += Art.at(x, y + (S.hexes[S.crab].type < 0 ? 0 : 27), .85, Art.crab); }
+  S.verts.map((x, v) => ({ x, v })).filter(o => o.x).sort((a, b) => T.V[a.v].y - T.V[b.v].y).forEach(({ x, v }) => {
+    o += Art.at(...P(T.V[v]), .82, x.lvl === 2 ? Art.light(color(x.p)) : Art.hut(color(x.p)), fresh === 'v' + v ? 'new' : '');
+  });
+  if (newTide) {
+    (S.harvest || []).forEach((g, i) => { const [x, y] = P(T.V[g.v]); o += Art.at(x - 14, y - 44, 1, `<circle cx="16" cy="16" r="19" fill="#fffdf6" stroke="${Art.INK}" stroke-width="2"/>${Art.icons[g.type]}`, 'gain'); });
+    drawnTide = turnId;
+  }
+  if (mine) {
+    const hit = (attr, label, body) => `<g class="spot" tabindex="0" role="button" ${attr} aria-label="${label}">${body}</g>`;
+    const kind = S.phase === 'setupHut' ? 'hut' : S.phase === 'setupWalk' ? 'walk' : S.phase === 'main' ? mode : null;
+    if (kind === 'walk') for (const e of G.walkSpots(S, S.turn)) {
+      const [x1, y1] = P(T.V[T.E[e].a]), [x2, y2] = P(T.V[T.E[e].b]), k = .25, L = `x1="${x1 + (x2 - x1) * k}" y1="${y1 + (y2 - y1) * k}" x2="${x2 - (x2 - x1) * k}" y2="${y2 - (y2 - y1) * k}"`;
+      o += hit(`data-e="${e}"`, 'Boardwalk spot', `<line ${L} stroke="transparent" stroke-width="32"/><line ${L} stroke="${Art.INK}" stroke-width="13" stroke-linecap="round"/><line class="m" ${L}/>`);
+    } else if (kind) for (const v of kind === 'hut' ? G.hutSpots(S, S.turn, S.phase === 'setupHut') : G.lightSpots(S, S.turn)) {
+      const [x, y] = P(T.V[v]), near = T.V[v].hexes.map(h => S.hexes[h]).filter(h => h.num).map(h => `${G.RES[h.type]} ${h.num}`).join(', ');
+      o += hit(`data-v="${v}"`, `Corner by ${near || 'the lagoon'}`, `<circle cx="${x}" cy="${y}" r="22" fill="transparent"/><circle class="m" cx="${x}" cy="${y}" r="${kind === 'light' ? 19 : 10}" ${kind === 'light' ? 'fill-opacity=".35"' : ''}/>`);
+    }
+    if (S.phase === 'crab' && crabHex === null) S.hexes.forEach((h, i) => { if (h.type >= 0 && i !== S.crab) o += `<polygon class="hexspot" tabindex="0" role="button" aria-label="Send crab to ${G.RES[h.type]} ${h.num}" data-h="${i}" points="${Art.pts(...P(T.H[i]), 45)}"/>`; });
+  }
+  $('board').innerHTML = o;
+  fresh = '';
+}
+
+/* ---- Dialogs ---- */
+const dlg = $('dlg');
+let locked = false;
+function open(html, lock) { locked = !!lock; dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); }
+dlg.addEventListener('cancel', e => { if (locked) e.preventDefault(); });
+dlg.addEventListener('close', () => { if (S.offer || curtain) next(); });
+const on = (id, f) => { $(id).onclick = f; };
+
+function showCurtain() {
+  open(`<h2>Pass to ${esc(S.players[S.turn].name)}</h2><p>Hands stay hidden until you tap.</p><div class="row"><button class="go" id="d-ok">I'm ${esc(S.players[S.turn].name)}</button></div>`, true);
+  on('d-ok', () => { curtain = false; viewer = S.turn; dlg.close(); next(); });
+}
+function showOffer() {
+  const o = S.offer, f = S.players[o.from], t = S.players[o.to];
+  open(`<h2>${esc(f.name)} wants to trade</h2><p>${S.players.filter(p => !p.bot).length > 1 ? esc(t.name) + ', you' : 'You'} get ${G.list(o.give)} and give ${G.list(o.get)}. You hold ${G.list(t.res)}.</p><div class="row"><button class="go" id="d-yes">Accept</button><button id="d-no">No thanks</button></div>`, true);
+  const say = yes => { const who = S.turn; G.act(S, { t: 'answer', yes }); dlg.close(); after({ t: 'ask' }, who, 'main', null); };
+  on('d-yes', () => say(true)); on('d-no', () => say(false));
+}
+function showWin() {
+  const rows = S.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.pts - a.p.pts);
+  open(`<h2>${esc(S.players[S.winner].name)} wins</h2>${rows.map(({ p, i }) => `<p><b>${p.pts}</b> ${esc(p.name)}: ${S.verts.filter(v => v?.p === i && v.lvl === 1).length} huts, ${S.verts.filter(v => v?.p === i && v.lvl === 2).length} lighthouses, ${S.bells.filter(b => b.owner === i).length} bells, ${p.done} from commissions</p>`).join('')}<div class="row"><button class="go" id="d-again">Play again</button><button id="d-look">Look at the board</button></div>`);
+  on('d-again', () => { dlg.close(); begin(); }); on('d-look', () => dlg.close());
+}
+function showTrade() {
+  const give = [0, 0, 0, 0], get = [0, 0, 0, 0], me = S.players[S.turn], k = G.rate(S, S.turn);
+  const draw = () => {
+    const step = (a, side, i, max) => `<div class="step"><button data-s="${side},${i},-1" aria-label="Less" ${a[i] ? '' : 'disabled'}>−</button><span class="big">${a[i]}</span><button data-s="${side},${i},1" aria-label="More" ${a[i] < max ? '' : 'disabled'}>+</button></div>`;
+    const okH = G.act(JSON.parse(JSON.stringify(S)), { t: 'harbour', give, get }), full = G.sum(give) && G.sum(get);
+    const who = S.players.map((p, i) => {
+      if (i === S.turn) return '';
+      const yes = full && (p.bot ? G.wouldAccept(S, i, give, get) : G.has(p.res, get));
+      const txt = !full ? esc(p.name) : p.bot ? (yes ? `${esc(p.name)} says yes` : `${esc(p.name)} says no`) : `${esc(p.name)} agrees`;
+      return `<button data-with="${i}" class="${yes ? 'go' : ''}" ${yes ? '' : 'disabled'}>${txt}</button>`;
+    }).join('');
+    open(`<h2>Trade</h2><div class="tr"><b></b><b style="text-align:center">You give</b><b style="text-align:center">You get</b></div>${G.RES.map((r, i) => `<div class="tr"><span>${Art.icon(i)}${NAMES[r]} (${me.res[i]})</span>${step(give, 0, i, get[i] ? 0 : me.res[i])}${step(get, 1, i, give[i] ? 0 : 9)}</div>`).join('')}
+      <h3>With the harbour, ${k} matching cards for 1</h3><div class="row"><button id="d-harbour" class="${okH ? 'go' : ''}" ${okH ? '' : 'disabled'}>Swap at the harbour</button></div>
+      <h3>With a player</h3><div class="row">${who}</div><div class="row"><button id="d-close">Close</button></div>`);
+    dlg.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { const [a, i, n] = b.dataset.s.split(',').map(Number); (a ? get : give)[i] += n; draw(); dlg.querySelector(`[data-s="${b.dataset.s}"]`)?.focus(); });
+    dlg.querySelectorAll('[data-with]').forEach(b => b.onclick = () => { dlg.close(); move({ t: 'swap', with: +b.dataset.with, give, get }); });
+    on('d-harbour', () => { dlg.close(); move({ t: 'harbour', give, get }); });
+    on('d-close', () => dlg.close());
+  };
+  draw();
+}
+function showRules() {
+  open(`<h2>How to play</h2><p>First to ${S.target} points wins. Everyone starts with two huts and two boardwalks.</p>
+  <h3>The tide</h3><p>Each turn the tide calls one number, and every hut touching that number harvests a card. Lighthouses harvest two. You can always see the next three tides, so plan for them.</p>
+  <p>Numbers come from a bag of 20 tokens that empties before it refills: 1 to 3 appear once, 4 to 6 twice, 7 to 9 three times. The dots on a tile show how often it comes up, so nobody gets starved by bad dice.</p>
+  <h3>Building</h3><p>Boardwalk ${costs(G.COST.walk)}</p><p>Hut, 1 point ${costs(G.COST.hut)}</p><p>Lighthouse, replaces a hut, 2 points ${costs(G.COST.light)}</p><p>Huts must connect to your boardwalk and sit at least two edges from any other hut.</p>
+  <h3>Other points</h3><p>Be the first to reach a tide bell with a boardwalk: 1 point. Deliver a commission, one per turn: 1 or 2 points.</p>
+  <h3>The crab</h3><p>When the tide calls the crab, you send it to a tile. That tile stops producing, and you take a random card from someone next to it. Nobody ever discards their hand.</p>
+  <h3>Trading</h3><p>Swap 3 matching cards for 1 at the harbour, or 2 for 1 if you have a hut on a 2:1 pier. Or trade with players on your turn.</p>
+  <div class="row"><button class="go" id="d-ok">Got it</button></div>`);
+  on('d-ok', () => dlg.close());
+}
+function showNew() {
+  const opt = (v, list) => list.map(([a, b]) => `<option value="${a}" ${String(a) === String(v) ? 'selected' : ''}>${b}</option>`).join('');
+  open(`<h2>New game</h2>${prefs.seats.map((p, i) => `<div class="seat" style="--c:${Art.COLORS[i].c}"><i></i><input id="n${i}" maxlength="14" aria-label="Player ${i + 1} name" value="${esc(p.name)}"><select id="k${i}" aria-label="Player ${i + 1} type">${opt(p.kind, [['human', 'Human'], ['bot', 'Bot'], ['off', 'Empty']])}</select></div>`).join('')}
+    <div class="row"><label>Play to<select id="n-target">${opt(prefs.target, [[9, '9, quick'], [12, '12, standard'], [15, '15, long']])}</select></label><label>Bots<select id="n-level">${opt(prefs.level, [['relaxed', 'Relaxed'], ['sharp', 'Sharp']])}</select></label><label>Bot speed<select id="n-speed">${opt(prefs.speed, [[1100, 'Slow'], [650, 'Normal'], [200, 'Fast']])}</select></label></div>
+    <p>Two or more humans share this device and pass it round.</p><p id="n-err" class="short"></p><div class="row"><button class="go" id="d-go">Start on a new map</button><button id="d-close">Cancel</button></div>`);
+  on('d-close', () => dlg.close());
+  on('d-go', () => {
+    const seats = prefs.seats.map((p, i) => ({ name: $('n' + i).value.trim() || 'Player ' + (i + 1), kind: $('k' + i).value }));
+    const live = seats.filter(p => p.kind !== 'off');
+    if (live.length < 2 || !live.some(p => p.kind === 'human')) { $('n-err').textContent = 'You need at least two players, one of them human.'; return; }
+    Object.assign(prefs, { seats, target: +$('n-target').value, level: $('n-level').value, speed: +$('n-speed').value });
+    dlg.close(); begin();
+  });
+}
+
+/* ---- Input ---- */
+$('board').addEventListener('click', e => {
+  const t = e.target.closest('[data-e],[data-v],[data-h]');
+  if (!t || !myTurn()) return;
+  if (t.dataset.e) move({ t: 'walk', e: +t.dataset.e });
+  else if (t.dataset.v) move({ t: mode === 'light' ? 'light' : 'hut', v: +t.dataset.v });
+  else {
+    const h = +t.dataset.h, vs = G.victims(S, h, S.turn);
+    if (vs.length > 1) { crabHex = h; render(); } else move({ t: 'crab', h, victim: vs[0] });
+  }
+});
+$('board').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
+$('picker').onclick = e => { const b = e.target.closest('[data-victim]'); if (b) move({ t: 'crab', h: crabHex, victim: +b.dataset.victim }); };
+$('commissions').onclick = e => { const b = e.target.closest('[data-com]'); if (b && myTurn()) move({ t: 'commission', i: +b.dataset.com }); };
+$('actions').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b || !myTurn()) return;
+  if (b.dataset.mode) { mode = mode === b.dataset.mode ? null : b.dataset.mode; render(); }
+  else if (b.id === 'b-trade') showTrade();
+  else if (b.id === 'b-undo') { S = JSON.parse(undo.pop()); mode = null; next(); }
+  else if (b.id === 'b-end') move({ t: 'end' });
+};
+addEventListener('keydown', e => { if (e.key === 'Escape' && !dlg.open && mode) { mode = null; render(); } });
+on('b-rules', showRules); on('b-new', showNew);
+const soundLabel = () => { $('b-sound').textContent = prefs.sound ? 'Sound on' : 'Sound off'; };
+on('b-sound', () => { prefs.sound = !prefs.sound; soundLabel(); store(); });
+
+function begin() {
+  const seats = prefs.seats.map((p, i) => ({ name: p.name, bot: p.kind === 'bot', color: i, off: p.kind === 'off' })).filter(p => !p.off);
+  S = G.newGame({ seats, target: prefs.target, level: prefs.level });
+  viewer = Math.max(0, S.players.findIndex(p => !p.bot));
+  undo = []; mode = null; crabHex = null; curtain = false; drawnTide = -1; turnId++;
+  if (S.players.filter(p => !p.bot).length > 1 && human(S.turn)) viewer = S.turn;
+  next();
+}
+function start(d) {
+  if (!d?.S) { try { d = JSON.parse(localStorage.getItem(KEY)); } catch {} }
+  if (d?.prefs) Object.assign(prefs, d.prefs);
+  soundLabel();
+  if (d?.S?.v !== 1) return begin();
+  S = d.S;
+  viewer = Math.max(0, S.players.findIndex(p => !p.bot));
+  if (S.players.filter(p => !p.bot).length > 1 && human(S.turn) && S.phase !== 'over') curtain = true;
+  next();
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ S, prefs }));
+hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+}

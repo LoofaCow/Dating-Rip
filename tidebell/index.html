@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Tidebell</title>
+<meta name="claude:search" content="Tidebell is an original hex-tile strategy board game for one to four players against bots or passing one device around. Players harvest timber, stone, kelp and pearls, lay boardwalks, build stilt huts and lighthouses, trade, deliver commissions and ring tide bells. Bright illustrated sea and island board with a visible tide forecast. A settlement-building, resource-trading game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="app">
+  <header>
+    <h1>Tidebell</h1>
+    <div id="tides" aria-live="polite"></div>
+    <nav><button id="b-sound" class="ghost">Sound on</button><button id="b-rules" class="ghost">Rules</button><button id="b-new" class="ghost">New game</button></nav>
+  </header>
+  <section id="players" aria-label="Players"></section>
+  <main>
+    <p id="status" role="status"></p>
+    <svg id="board" role="group" aria-label="Game board"></svg>
+    <div id="picker"></div>
+  </main>
+  <aside>
+    <h2>Commissions</h2>
+    <div id="commissions"></div>
+    <h2 class="logh">Ship's log</h2>
+    <ol id="log"></ol>
+  </aside>
+  <footer>
+    <div id="hand" aria-label="Your hand"></div>
+    <div id="actions"></div>
+  </footer>
+</div>
+<dialog id="dlg"></dialog>
+<script src="engine.js"></script>
+<script src="art.js"></script>
+<script src="ui.js"></script>
+</body></html>

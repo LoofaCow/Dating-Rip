@@ -10,14 +10,14 @@
   <header>
     <h1>Tidebell</h1>
     <div id="tides" aria-live="polite"></div>
-    <nav><button id="b-sound" class="ghost">Sound on</button><button id="b-rules" class="ghost">Rules</button><button id="b-new" class="ghost">New game</button></nav>
+    <nav><button id="b-sound" class="ghost">Sound</button><button id="b-rules" class="ghost">Rules</button><button id="b-new" class="ghost">New game</button></nav>
   </header>
   <section id="players" aria-label="Players"></section>
   <main>
     <p id="status" role="status"></p>
     <div id="stage"></div>
     <svg id="board" role="group" aria-label="Game board" hidden></svg>
-    <div id="fx" aria-hidden="true"></div>
+    <div id="banner" aria-hidden="true"></div>
     <div id="view"><button id="b-home">Reset view</button><button id="b-top">Top view</button><button id="b-look">Theme</button></div>
     <div id="picker"></div>
   </main>
@@ -38,5 +38,6 @@
 <script src="three.min.js"></script>
 <script src="board3d.js"></script>
 <script src="garden3d.js"></script>
+<script src="audio.js"></script>
 <script src="ui.js"></script>
 </body></html>

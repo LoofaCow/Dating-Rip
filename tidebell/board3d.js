@@ -139,6 +139,7 @@ const Board3D = (() => {
     });
     return g;
   }
+  const clampUnit = v => Math.min(1, Math.max(0, v));
   const shadowed = m => { m.castShadow = m.receiveShadow = true; return m; };
 
   function create(host, { reduced = false, onPick, onHover }) {
@@ -176,6 +177,14 @@ const Board3D = (() => {
     const haloMat = new THREE.SpriteMaterial({ map: haloMap, color: '#ffc766', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     const lampMat = new THREE.MeshBasicMaterial({ color: '#fff0a0' });
     const beamMat = new THREE.MeshBasicMaterial({ color: '#fff3b0', transparent: true, opacity: .2, depthWrite: false, side: THREE.DoubleSide });
+    { // a tiny painted sky for wet and shiny things to reflect
+      const s = new THREE.Scene(), g = new THREE.SphereGeometry(10, 24, 16), P = g.attributes.position, c = new THREE.Color(), cols = [];
+      for (let i = 0; i < P.count; i++) { const y = P.getY(i) / 10; c.set('#2d6f78').lerp(new THREE.Color('#e8f7f4'), clampUnit(y * 2 + .6)).lerp(new THREE.Color('#5fb4e6'), clampUnit(y * 1.4 - .2)); cols.push(c.r, c.g, c.b); }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 7.5, 5) })); lamp.position.set(-5, 7, 3.5); s.add(lamp);
+      const pm = new THREE.PMREMGenerator(renderer), tex = pm.fromScene(s, .02).texture; pm.dispose();
+      for (const m of [shiny, gold, pool]) m.envMap = tex;
+    }
     const time = { value: 0 }, glowLevel = { value: 0 };
     const sway = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6 });
     sway.onBeforeCompile = s => {
@@ -255,7 +264,7 @@ const Board3D = (() => {
       const land = kit(), gloss = kit(), weed = kit(), water = kit(), glow = kit(), kits = { land, gloss, weed, water, glow };
       ticker = null;
       if (crab) scene.remove(crab);
-      crab = theme ? theme.critter(mat) : crabMesh(mat); crab.scale.setScalar(1.15); scene.add(crab);
+      crab = theme ? theme.critter(mat) : crabMesh(mat); crab.scale.setScalar(1.15); crab.down = true; scene.add(crab);
       sea.material = grounds[themeName] ??= theme.ground(time, centres);
       S.hexes.forEach((h, i) => {
         const { x, y: z } = T.H[i], col = [['#2f7f50', '#4aa868'], ['#8a83a6', '#aea8c6'], ['#e9cf95', '#f6e3b4'], ['#ee8f85', '#ffb3a8'], ['#eed59c', '#fbe9bd']][h.type < 0 ? 4 : h.type];
@@ -327,6 +336,36 @@ const Board3D = (() => {
       rings = T.H.map(h => { const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#fff2a8', transparent: true, opacity: 0, depthWrite: false, toneMapped: false })); m.position.set(h.x, TOP + .012, h.y); m.visible = false; world.add(m); return m; });
     }
 
+    /* ---- Particles: dust, sparkles, petals and confetti share one pool ---- */
+    const MAX = 420, bits = [], pg = new THREE.BufferGeometry(), pa = {};
+    for (const [k, n] of [['position', 3], ['tint', 3], ['look', 2]]) pg.setAttribute(k, pa[k] = new THREE.BufferAttribute(new Float32Array(MAX * n), n).setUsage(THREE.DynamicDrawUsage));
+    const pm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uS: { value: 500 } },
+      vertexShader: 'attribute vec3 tint; attribute vec2 look; uniform float uS; varying vec3 vT; varying float vA; void main(){ vT = tint; vA = look.y; vec4 m = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * m; gl_PointSize = look.x * uS / -m.z; }',
+      fragmentShader: 'varying vec3 vT; varying float vA; void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard; gl_FragColor = vec4(vT, vA * smoothstep(.5, .36, d)); \n#include <colorspace_fragment>\n}' });
+    const cloud = new THREE.Points(pg, pm); cloud.frustumCulled = false; cloud.renderOrder = 8; scene.add(cloud);
+    const tint = new THREE.Color(), R = (a, b) => a + Math.random() * (b - a);
+    function emit(p, v, color, { size = .06, life = 1, grav = 2.5, drag = 1, flutter = 0 } = {}) {
+      if (reduced) return; if (bits.length >= MAX) bits.shift();
+      tint.set(color); bits.push({ p, v, c: [tint.r, tint.g, tint.b], size, life, age: 0, grav, drag, flutter, seed: Math.random() * 9 });
+    }
+    function burst(x, y, z, colors, n, { speed = 1, up = 1, ...o } = {}) {
+      for (let i = 0; i < n; i++) { const a = Math.random() * PI * 2, s = R(.4, 1) * speed; emit([x + Math.cos(a) * .1, y, z + Math.sin(a) * .1], [Math.cos(a) * s, R(.3, 1) * up, Math.sin(a) * s], colors[i % colors.length], { ...o, size: (o.size || .06) * R(.6, 1.3), life: (o.life || 1) * R(.7, 1.2) }); }
+    }
+    let party = null, drift = 0, shake = 0;
+    function stepBits(dt, t) {
+      drift -= dt;
+      if (drift < 0 && theme && nightNow < .6) { drift = .32; emit([R(-6, 6), R(1.6, 3), R(-5, 5)], [R(.1, .3), R(-.05, .05), R(-.1, .1)], ['#ffffff', '#ffd9e8', '#fff3b0'][Math.floor(R(0, 3))], { size: .05, life: 6, grav: .06, drag: .1, flutter: .4 }); }
+      if (party) { party.t += dt; party.n += dt * (party.t < 7 ? 42 : 7); while (party.n > 1) { party.n--; emit([home.x + R(-5, 5), R(3.5, 5), R(-4, 4)], [R(-.3, .3), -.3, R(-.3, .3)], party.colors[Math.floor(R(0, party.colors.length))], { size: .11, life: 4.5, grav: .5, drag: .9, flutter: 1.4 }); } }
+      for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.age += dt; if (b.age > b.life) bits.splice(i, 1); }
+      bits.forEach((b, i) => {
+        const k = Math.exp(-b.drag * dt); b.v[1] -= b.grav * dt; for (let j = 0; j < 3; j++) { b.v[j] *= k; b.p[j] += b.v[j] * dt; }
+        if (b.flutter) { b.p[0] += Math.sin(t * 2.3 + b.seed) * b.flutter * dt * .5; b.p[2] += Math.cos(t * 1.9 + b.seed) * b.flutter * dt * .5; }
+        if (b.p[1] < .04) { b.p[1] = .04; b.v[0] *= .8; b.v[2] *= .8; }
+        const q = b.age / b.life; pa.position.setXYZ(i, ...b.p); pa.tint.setXYZ(i, ...b.c); pa.look.setXY(i, b.size, Math.min(1, q * 8) * Math.min(1, (1 - q) * 2.5));
+      });
+      pg.setDrawRange(0, bits.length); for (const k in pa) pa[k].needsUpdate = true;
+    }
+
     /* ---- Bring the scene in line with the game state ---- */
     let pulse = 9, called = null, nightGoal = 0, nightNow = null;
     const edgePose = e => { const a = T.V[T.E[e].a], b = T.V[T.E[e].b]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, -Math.atan2(b.y - a.y, b.x - a.x)]; };
@@ -334,7 +373,7 @@ const Board3D = (() => {
       themeName = look; theme = Board3D.themes[look] || null; nightGoal = night; if (nightNow === null) nightNow = night;
       const key = look + S.hexes.map(h => h.q + ',' + h.r + ',' + h.type + ',' + h.num).join(';');
       const isNew = key !== mapKey;
-      if (isNew) { mapKey = key; buildWorld(S); fit(); if (!reduced) { cur.az = goal.az + .9; cur.zoom = 1.9; } }
+      if (isNew) { mapKey = key; party = null; bits.length = 0; buildWorld(S); fit(); if (!reduced) { cur.az = goal.az + .9; cur.zoom = 1.9; } }
       const want = new Map();
       S.edges.forEach((p, e) => { if (p !== null) want.set('e' + e + ':' + p, { kind: 'walk', p, e }); });
       S.verts.forEach((x, v) => { if (x) want.set('v' + v + ':' + x.p + ':' + x.lvl, { kind: x.lvl === 2 ? 'light' : 'hut', p: x.p, v }); });
@@ -343,7 +382,7 @@ const Board3D = (() => {
         const g = new THREE.Group(); g.add(shadowed(new THREE.Mesh(model(w.kind, color(w.p)), pieceMat)));
         if (w.kind === 'walk') { const [x, z, a] = edgePose(w.e); g.position.set(x, LAND, z); g.rotation.y = a; }
         else { g.position.set(T.V[w.v].x, LAND, T.V[w.v].y); g.scale.setScalar(1.12); }
-        const o = { g, y: LAND, t: !isNew && !reduced && k.startsWith(fresh + ':') ? 0 : 1 };
+        const o = { g, y: LAND, s: w.kind === 'walk' ? 1 : 1.12, heavy: w.kind, c: color(w.p), t: !isNew && !reduced && k.startsWith(fresh + ':') ? 0 : 1 };
         if (w.kind !== 'walk') { const s = new THREE.Sprite(haloMat); s.scale.setScalar(w.kind === 'light' ? 1.3 : .8); s.position.set(0, w.kind === 'light' ? (theme ? .5 : .74) : .2, theme && w.kind === 'hut' ? .2 : 0); g.add(s); }
         if (w.kind === 'light' && !theme) {
           const lamp = new THREE.Mesh(new THREE.SphereGeometry(.055, 10, 8), lampMat); lamp.position.y = .735; g.add(lamp);
@@ -355,7 +394,7 @@ const Board3D = (() => {
       }
       S.bells.forEach((b, i) => {
         const o = bells[i];
-        if (o.owner !== b.owner) { o.owner = b.owner; o.flag.visible = b.owner !== null; if (b.owner !== null) { o.cloth.material.color.set(color(b.owner)); if (!isNew) o.swing = 1; } }
+        if (o.owner !== b.owner) { o.owner = b.owner; o.flag.visible = b.owner !== null; if (b.owner !== null) { o.cloth.material.color.set(color(b.owner)); if (!isNew) { o.swing = 1; const p = o.g.position; setTimeout(() => burst(p.x, LAND + .6, p.z, [color(b.owner), '#ffe27a', '#ffffff'], 34, { speed: 1.2, up: 2.6, size: .07, life: 1.3 }), 260); } } }
       });
       if (crabTo !== S.crab) { crabFrom = crabTo; crabTo = S.crab; crabT = crabFrom === null || reduced ? 1 : 0; }
       called = S.tide;
@@ -484,20 +523,21 @@ const Board3D = (() => {
     function size() {
       const r = host.getBoundingClientRect(); if (!r.width || !r.height) return;
       const first = W === 1; W = r.width; H = r.height;
-      renderer.setPixelRatio(ratio); renderer.setSize(W, H); cam.aspect = W / H; cam.updateProjectionMatrix();
+      renderer.setPixelRatio(ratio); renderer.setSize(W, H); cam.aspect = W / H; pm.uniforms.uS.value = H * ratio / (2 * Math.tan(cam.fov * PI / 360)); cam.updateProjectionMatrix();
       if (!moved) { fit(); if (!first) Object.assign(cur, goal); }
     }
     // Day, sunset, night: light, sky and glow all follow one number from 0 to 1
     const col = (a, b, c) => [a, b, c].map(x => new THREE.Color(x)), tmp = new THREE.Color();
-    const SUN = col('#ffe6bd', '#ff9a4d', '#c3d2f5'), TOPL = col('#dff6ff', '#ffd2b8', '#8fa6d8'), LOW = col('#3c7f86', '#5a5a55', '#2b4250');
+    const SUN = col('#ffe6bd', '#ffb877', '#c3d2f5'), TOPL = col('#dff6ff', '#ffe0cf', '#8fa6d8'), LOW = col('#3c7f86', '#7d8468', '#2b4250');
     const skies = { beach: col('#9fdcdf', '#f5b58a', '#101d38') }; let shown = '';
     function daylight(n) {
       if (shown === themeName + n.toFixed(3)) return; shown = themeName + n.toFixed(3);
       const a = n < .5 ? 0 : 1, f = n < .5 ? n * 2 : n * 2 - 1, mix = s => tmp.copy(s[a]).lerp(s[a + 1], f), num = (x, y, z) => { const v = [x, y, z]; return v[a] + (v[a + 1] - v[a]) * f; };
-      sun.color.copy(mix(SUN)); sun.intensity = num(3.3, 3, 1.25); hemi.color.copy(mix(TOPL)); hemi.groundColor.copy(mix(LOW)); hemi.intensity = num(1.05, .95, .85);
-      sun.position.set(num(-7, -10, 6), num(11, 6.5, 11), num(5, 3, 4)); seaMat.roughness = num(.22, .3, .55);
+      sun.color.copy(mix(SUN)); sun.intensity = num(3.3, 3.7, 1.25); hemi.color.copy(mix(TOPL)); hemi.groundColor.copy(mix(LOW)); hemi.intensity = num(1.05, 1.35, .85);
+      sun.position.set(num(-7, -10, 6), num(11, 7.5, 11), num(5, 3, 4)); seaMat.roughness = num(.22, .3, .55);
       const sky = mix(skies[themeName] ??= col(...theme.sky)); scene.background.copy(sky); scene.fog.color.copy(sky);
       glowLevel.value = Math.max(0, n - .3) * 1.4; haloMat.opacity = Math.max(0, n - .35) * 1.2; petal.emissiveIntensity = .1 + n * .9;
+      for (const m of [shiny, gold, pool]) m.envMapIntensity = 1 - n * .75;
       beamMat.opacity = .12 + n * .25;
     }
     const bounce = t => t < .6 ? 1 - (t / .6) ** 2 : .12 * Math.sin((t - .6) / .4 * PI);
@@ -510,11 +550,14 @@ const Board3D = (() => {
       if (slow > 45) { slow = 0; if (ratio > 1) { ratio = Math.max(1, ratio - .5); size(); } else if (sun.castShadow && sun.shadow.mapSize.x > 1024) { sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; } }
       if (!reduced) time.value += dt;
       const t = time.value, e = reduced ? 1 : 1 - Math.exp(-dt * 7);
+      if (party && !ptr.size && !reduced) goal.az += dt * .14;
       for (const k in goal) cur[k] += (goal[k] - cur[k]) * e;
       aim(cur);
+      if (shake > .001 && !reduced) { shake *= Math.exp(-dt * 9); cam.position.y += Math.sin(now * .07) * shake; cam.updateMatrixWorld(); }
+      if (!reduced) stepBits(dt, t);
       pulse += dt;
       nightNow += (nightGoal - nightNow) * (reduced ? 1 : 1 - Math.exp(-dt * 1.3)); if (Math.abs(nightGoal - nightNow) < .002) nightNow = nightGoal;
-      daylight(nightNow); ticker?.(t, nightNow);
+      daylight(nightNow); haloMat.opacity = Math.max(0, nightNow - .35) * 1.2 * (1 + Math.sin(t * 5.1) * .04 + Math.sin(t * 8.7) * .03); ticker?.(t, nightNow);
       const glow = pulse < 2.4 && !reduced ? .55 + .45 * Math.cos(pulse * 7) : .5;
       rings.forEach(r => { r.material.opacity = glow; });
       for (const k of tokens) {
@@ -522,7 +565,12 @@ const Board3D = (() => {
         k.g.rotation.set(-cur.el * .8, cur.az, 0); k.g.position.y = TOP + .22 + Math.max(0, .9 - cur.el) * .75 + b * .35; // rises above the trees at low angles k.g.scale.setScalar(1 + b * .3);
       }
       for (const o of pieces.values()) {
-        if (o.t < 1) { o.t = Math.min(1, o.t + dt * 1.9); o.g.position.y = o.y + bounce(o.t) * 1.6; }
+        if (o.t < 1) { // fall, then squash on landing
+          const was = o.t; o.t = Math.min(1, o.t + dt * 1.9); o.g.position.y = o.y + bounce(o.t) * 1.6;
+          const q = o.t > .6 ? Math.sin((o.t - .6) / .4 * PI * 2) * (1 - o.t) * .55 : -.1; o.g.scale.set(o.s * (1 + q * .6), o.s * (1 - q), o.s * (1 + q * .6));
+          if (was < .6 && o.t >= .6) { const p = o.g.position, big = o.heavy !== 'walk'; burst(p.x, LAND + .06, p.z, theme ? ['#b98d5c', '#e0bd88', '#86b551'] : ['#ffe7ae', '#fff8e6', '#d9b878'], big ? 22 : 10, { speed: big ? 1.3 : .8, up: .9, size: .085, life: .7, grav: 1.6, drag: 3 }); if (o.heavy === 'light') burst(p.x, LAND + .8, p.z, [o.c, '#ffe27a', '#ffffff'], 30, { speed: 1, up: 1.8, size: .06, life: 1.3 }); shake = big ? .05 : .018; }
+          if (o.t === 1) o.g.scale.setScalar(o.s);
+        }
         if (o.beam) o.beam.rotation.y = t * .8;
       }
       for (const b of bells) {
@@ -533,6 +581,7 @@ const Board3D = (() => {
         crabT = Math.min(1, crabT + dt * 1.25);
         const [x, z] = spot(crabTo), [fx, fz] = crabT < 1 ? spot(crabFrom) : [x, z], k = crabT * crabT * (3 - 2 * crabT);
         crab.position.set(fx + (x - fx) * k, TOP + .04 + Math.sin(k * PI) * 1.5 + Math.abs(Math.sin(t * 2.4)) * .02, fz + (z - fz) * k);
+        if (crabT === 1 && !crab.down) { crab.down = true; burst(x, TOP + .05, z, theme ? ['#b98d5c', '#86b551'] : ['#ffe7ae', '#fff8e6'], 14, { speed: 1, up: .9, size: .08, life: .6, drag: 3 }); shake = .035; } if (crabT < 1) crab.down = false;
         crab.rotation.y = cur.az + Math.sin(t * .8) * .15;
         crab.tick?.(t); crab.claws?.forEach((c, i) => { c.rotation.z = Math.sin(t * 3 + i * 2) * .18; });
       }
@@ -544,6 +593,8 @@ const Board3D = (() => {
     requestAnimationFrame(frame);
     return {
       sync, el,
+      celebrate(colors) { party = { t: 0, n: 0, colors }; },
+      hexOnScreen: h => project(T.H[h].x, TOP + .3, T.H[h].y),
       reset() { fit(); },
       top() { fit(1.5); },
       vertexOnScreen: v => project(T.V[v].x, LAND + .6, T.V[v].y),

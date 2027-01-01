@@ -10,8 +10,8 @@ const WORDS = { garden: {
   'Festival barge': 'Firefly ball', 'Bath house': 'Ant hotel', 'Diving bell': 'Rain gauge', 'Winter stores': 'Winter larder', 'Glass garden': 'Spider-silk loom', 'Grand jetty': 'Grand treehouse' } };
 const PATTERN = { garden: new RegExp(Object.keys(WORDS.garden).sort((a, b) => b.length - a.length).join('|'), 'g') };
 const tr = t => { const w = WORDS[prefs.look]; return (w ? t.replace(PATTERN[prefs.look], m => w[m]) : t).replace(/\b([2-9]|\d\d+) (twig|pebble|dewdrop|pearl)\b/g, '$1 $2s'); };
-let S, mode = null, undo = [], timer = 0, viewer = 0, crabHex = null, fresh = '', drawnTide = -1, turnId = 0, curtain = false;
-let prefs = { sound: true, speed: 650, seats: [{ name: 'You', kind: 'human' }, { name: 'Marlow', kind: 'bot' }, { name: 'Odette', kind: 'bot' }, { name: 'Finch', kind: 'bot' }], target: 12, level: 'sharp', look: 'garden', light: 'auto', map: 'even' };
+let S, mode = null, undo = [], timer = 0, viewer = 0, crabHex = null, fresh = '', drawnTide = -1, turnId = 0, curtain = false, bellsRung = 0, shownPts = null;
+let prefs = { sound: true, speed: 650, seats: [{ name: 'You', kind: 'human' }, { name: 'Marlow', kind: 'bot' }, { name: 'Odette', kind: 'bot' }, { name: 'Finch', kind: 'bot' }], target: 12, level: 'sharp', look: 'garden', light: 'auto', map: 'even', mix: { music: .5, nature: .6, effects: .8 } };
 
 const store = () => { try { localStorage.setItem(KEY, JSON.stringify({ S, prefs })); } catch {} };
 const color = p => Art.COLORS[S.players[p].color].c;
@@ -19,18 +19,27 @@ const human = p => !S.players[p].bot;
 const myTurn = () => human(S.turn) && S.phase !== 'over' && !S.offer && !curtain;
 const costs = (c, have) => `<span class="cost">${c.map((n, i) => n ? `<span class="${have && have[i] < n ? 'short' : ''}">${n}${Art.icon(i)}</span>` : '').join('')}</span>`;
 
-/* ---- Sound: a soft bell made in the browser ---- */
-let ac;
-function chime(...notes) {
-  if (!prefs.sound || !ac) return;
-  notes.forEach((f, i) => (prefs.look === 'garden' ? [1, 4] : [1, 2.76]).forEach((k, j) => {
-    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .11;
-    o.frequency.value = f * k;
-    g.gain.setValueAtTime(.09 / (1 + j * 3), t); g.gain.exponentialRampToValueAtTime(.0001, t + (prefs.look === 'garden' ? .4 : .7));
-    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .75);
-  }));
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const soundOn = () => Sound.set({ on: prefs.sound, look: prefs.look, night: S ? nightfall() : 0, ...prefs.mix });
+
+/* ---- Cards that fly from the board to whoever earned them ---- */
+const seatEl = p => $('players').children[p], cardEl = t => $('hand').children[t];
+const centre = e => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+const bump = e => { if (!calm) e?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.13)' }, { transform: 'scale(1)' }], { duration: 230, easing: 'ease-out' }); };
+function fly(from, target, html, delay, land) {
+  const to = target(); if (!to) return;
+  if (calm) { land?.(); return; }
+  const [x1, y1] = centre(to), [x0, y0] = from, el = document.createElement('span'), lift = Math.min(110, 40 + Math.hypot(x1 - x0, y1 - y0) * .18);
+  el.className = 'fly'; el.innerHTML = html; el.setAttribute('aria-hidden', 'true'); document.body.append(el);
+  const at = (x, y, s) => `translate(${x - 20}px, ${y - 20}px) scale(${s})`;
+  el.animate([{ transform: at(x0, y0, 0), opacity: 0 }, { transform: at(x0, y0 - 26, 1.15), opacity: 1, offset: .25, easing: 'ease-in-out' },
+    { transform: at((x0 + x1) / 2, (y0 + y1) / 2 - lift, 1), opacity: 1, offset: .62, easing: 'ease-in' }, { transform: at(x1, y1, .6), opacity: .9 }], { duration: 850, delay, fill: 'both', easing: 'ease-out' })
+    .finished.then(() => { el.remove(); bump(target()); land?.(); }, () => el.remove());
 }
-addEventListener('pointerdown', () => { try { ac ??= new AudioContext(); ac.resume(); } catch {} });
+function banner(text) {
+  const b = $('banner'); b.textContent = text; if (calm) return;
+  b.animate([{ opacity: 0, transform: 'translateY(14px) scale(.8)' }, { opacity: 1, transform: 'none', offset: .18, easing: 'cubic-bezier(.3,1.6,.6,1)' }, { opacity: 1, transform: 'none', offset: .72 }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 1500 });
+}
 
 /* ---- Moves ---- */
 function move(m) {
@@ -44,9 +53,14 @@ function after(m, who, was, snap) {
   if (m.t === 'end' || was === 'setupWalk') turnId++;
   if (snap && ['walk', 'hut', 'light', 'commission', 'harbour', 'swap'].includes(m.t) && (was === 'main' || was === 'setupHut') && S.turn === who) undo.push(snap); else undo = [];
   mode = null; crabHex = null;
-  if (S.phase === 'over') chime(523, 659, 784, 1047);
-  else if (m.t === 'end') S.tide === 0 ? chime(196, 185) : human(S.turn) ? chime(659, 880) : 0;
-  else if (m.t !== 'ask') chime(m.t === 'walk' ? 392 : 523);
+  const bells = S.bells.filter(b => b.owner !== null).length;
+  if (S.phase === 'over') Sound.play(human(S.winner) ? 'win' : 'lose');
+  else if (m.t === 'end') { if (S.tide === 0) Sound.play('critter'); else if (human(S.turn)) Sound.play('turn'); }
+  else Sound.play({ harbour: 'trade', swap: 'trade', commission: 'deliver', crab: 'critter', ask: 'offer' }[m.t] || m.t);
+  if (bells > bellsRung) Sound.play('bell');
+  bellsRung = bells;
+  if (m.t === 'crab' && m.victim !== undefined) { Sound.play('steal'); const v = m.victim; setTimeout(() => fly(centre(seatEl(v)), () => seatEl(who), '<b>?</b>', 0), 30); }
+  if (m.t === 'end' && S.phase !== 'over' && human(S.turn)) banner(S.phase === 'crab' ? tr('The crab is out!') : S.players.filter(p => !p.bot).length > 1 ? S.players[S.turn].name : 'Your turn');
   const humans = S.players.filter(p => !p.bot).length;
   if (human(S.turn) && S.turn !== viewer) { if (humans > 1 && S.phase !== 'over') curtain = true; else viewer = S.turn; }
   next();
@@ -54,7 +68,7 @@ function after(m, who, was, snap) {
 function next() {
   clearTimeout(timer);
   store(); render();
-  if (S.phase === 'over') return showWin();
+  if (S.phase === 'over') { board?.celebrate([...new Set([color(S.winner), '#ffe27a', '#ffffff', '#ff9fc0', '#8fe0d0'])]); timer = setTimeout(showWin, calm || !board ? 0 : 2200); return; }
   if (curtain) return showCurtain();
   if (S.offer) return showOffer();
   if (!human(S.turn)) timer = setTimeout(function bot() {
@@ -67,6 +81,7 @@ function next() {
 
 /* ---- Drawing ---- */
 function render() {
+  const had = document.activeElement, back = had?.id && $('actions').contains(had) ? '#' + had.id : had?.dataset?.mode ? `[data-mode=${had.dataset.mode}]` : null;
   const me = S.players[viewer], mine = myTurn() && S.turn === viewer, main = mine && S.phase === 'main';
   const chip = n => n === 0 ? Art.crabIcon : n;
   $('tides').innerHTML = S.tide === null ? `<span>${tr('Set up your first huts')}</span>` :
@@ -74,8 +89,10 @@ function render() {
   $('players').style.setProperty('--n', S.players.length);
   $('players').innerHTML = S.players.map((p, i) => {
     const n = G.sum(p.res);
-    return `<div class="pl ${i === S.turn ? 'on' : ''}" style="--c:${color(i)}"><i></i><b>${esc(p.name)}</b><span class="big">${p.pts}<small> / ${S.target}</small></span><small>${n} card${n === 1 ? '' : 's'}</small></div>`;
+    return `<div class="pl ${i === S.turn ? 'on' : ''}" style="--c:${color(i)}"><i></i><b>${esc(p.name)}</b><span class="big">${p.pts}<small> / ${S.target}</small></span><small>${n} card${n === 1 ? '' : 's'}</small><em><u style="width:${Math.min(100, p.pts / S.target * 100)}%"></u></em></div>`;
   }).join('');
+  if (shownPts && shownPts.length === S.players.length) S.players.forEach((p, i) => { if (p.pts > shownPts[i]) { const e = seatEl(i); bump(e); if (!calm) { const f = document.createElement('span'); f.className = 'plus'; f.textContent = '+' + (p.pts - shownPts[i]); document.body.append(f); const [x, y] = centre(e.querySelector('.big')); f.style.left = x + 'px'; f.style.top = y + 'px'; f.animate([{ opacity: 0, transform: 'translate(-50%,0) scale(.5)' }, { opacity: 1, transform: 'translate(-50%,-22px) scale(1.2)', offset: .3 }, { opacity: 0, transform: 'translate(-50%,-48px)' }], { duration: 1300, easing: 'ease-out' }).finished.then(() => f.remove(), () => f.remove()); } } });
+  shownPts = S.players.map(p => p.pts);
   $('status').textContent = status();
   $('log').previousElementSibling.textContent = tr("Ship's log");
   $('commissions').innerHTML = S.board.map((c, i) => {
@@ -86,17 +103,18 @@ function render() {
   $('hand').innerHTML = G.RES.map((r, i) => `<div class="card ${curtain || me.res[i] ? '' : 'zero'}" style="background:${Art.CARD[i]}">${Art.icon(i)}<span class="big">${curtain ? '?' : me.res[i]}</span>${tr(NAMES[r])}</div>`).join('');
   const can = { walk: G.walkSpots, hut: G.hutSpots, light: G.lightSpots };
   $('actions').innerHTML = [['walk', 'Boardwalk'], ['hut', 'Hut'], ['light', 'Lighthouse']].map(([k, n]) =>
-    `<button data-mode="${k}" class="${mode === k ? 'sel' : ''}" ${main && G.has(me.res, G.COST[k]) && can[k](S, viewer).length ? '' : 'disabled'}>${tr(n)}${costs(G.COST[k])}</button>`).join('') +
+    `<button data-mode="${k}" class="${mode === k ? 'sel' : ''}" ${main && G.has(me.res, G.COST[k]) && can[k](S, viewer).length ? '' : 'disabled'}>${tr(n)}${costs(G.COST[k], main ? me.res : null)}</button>`).join('') +
     `<button id="b-trade" ${main && G.sum(me.res) ? '' : 'disabled'}>Trade</button><button id="b-undo" ${undo.length && mine ? '' : 'disabled'}>Undo</button><button id="b-end" class="go" ${main ? '' : 'disabled'}>End turn</button>`;
   const vs = crabHex === null ? [] : G.victims(S, crabHex, S.turn);
   $('picker').innerHTML = vs.map(v => `<button data-victim="${v}">Take a card from ${esc(S.players[v].name)}</button>`).join('');
   if (board) draw3D(mine); else drawBoard(mine);
-  document.querySelector('header').dataset.round = S.round;
+  if (back) document.querySelector(back)?.focus({ preventScroll: true }); // redrawing must not lose the keyboard's place
+  Sound.set({ night: nightfall(), look: prefs.look });
 }
 function status() {
   const n = S.players[S.turn].name, you = human(S.turn) && S.players.filter(p => !p.bot).length === 1;
   if (S.phase === 'over') return `${S.players[S.winner].name} won with ${S.players[S.winner].pts} points`;
-  if (!human(S.turn)) return `${n} is ${S.phase.startsWith('setup') ? 'settling in' : 'playing'}`;
+  if (!human(S.turn)) { const l = S.log[S.log.length - 1]; return S.phase.startsWith('setup') ? `${n} is settling in` : l?.p === S.turn && !l.t.startsWith('harvests') ? `${n} ${tr(l.t)}` : `${n} is thinking`; }
   const w = you ? '' : n + ': ';
   if (S.phase === 'setupHut') return w + tr((S.order.length > S.players.length ? 'Place your first hut' : 'Place your second hut. Its tiles give your starting cards'));
   if (S.phase === 'setupWalk') return w + tr('Lay a boardwalk from that hut');
@@ -126,7 +144,7 @@ function showLook() {
   const card = (k, v, name, text) => `<button data-set="${k}" data-val="${v}" aria-pressed="${prefs[k] === v}">${name}<small>${text}</small></button>`;
   open(`<h2>Theme</h2><div class="looks">${card('look', 'garden', 'Tiny garden', 'Snail houses, mushrooms and one fat toad')}${card('look', 'beach', 'Tide islands', 'Stilt huts, lighthouses and a crab')}</div>
     <h3>Light</h3><div class="looks">${card('light', 'auto', 'Follow the game', 'Day fades to night as someone nears the win')}${card('light', 'day', 'Day', 'Bright sun')}${card('light', 'sunset', 'Sunset', 'Long golden light')}${card('light', 'night', 'Night', 'Moonlight and glowing things')}</div><div class="row"><button class="go" id="d-ok">Done</button></div>`);
-  dlg.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { prefs[b.dataset.set] = b.dataset.val; applyLook(); store(); render(); showLook(); });
+  dlg.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { prefs[b.dataset.set] = b.dataset.val; applyLook(); soundOn(); store(); render(); showLook(); });
   on('d-ok', () => dlg.close());
 }
 function draw3D(mine) {
@@ -138,7 +156,11 @@ function draw3D(mine) {
   const newTide = S.tide !== null && drawnTide !== turnId;
   board.sync(S, { list, kind, fresh, newTide, color, look: prefs.look, night: nightfall() });
   if (newTide) {
-    $('fx').innerHTML = (S.harvest || []).map(g => { const [x, y] = board.vertexOnScreen(g.v); return `<span style="left:${x}px;top:${y}px">${Art.icon(g.type)}</span>`; }).join('');
+    const o = $('stage').getBoundingClientRect(); let n = 0;
+    for (const g of S.harvest || []) for (let c = 0; c < g.n; c++) {
+      const [x, y] = board.vertexOnScreen(g.v), p = S.verts[g.v].p, mineToo = p === viewer && !curtain;
+      fly([o.left + x, o.top + y], () => (mineToo ? cardEl(g.type) : seatEl(p)), Art.icon(g.type), 150 + n++ * 75, () => { if (mineToo) Sound.play('collect', g.type); });
+    }
     drawnTide = turnId;
   }
   fresh = '';
@@ -211,7 +233,9 @@ function showOffer() {
 }
 function showWin() {
   const rows = S.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.pts - a.p.pts);
-  open(`<h2>${esc(S.players[S.winner].name)} wins</h2>${rows.map(({ p, i }) => `<p><b>${p.pts}</b> ${esc(p.name)}: ${S.verts.filter(v => v?.p === i && v.lvl === 1).length} ${tr('huts')}, ${S.verts.filter(v => v?.p === i && v.lvl === 2).length} ${tr('lighthouses')}, ${S.bells.filter(b => b.owner === i).length} bells, ${p.done} from commissions</p>`).join('')}<div class="row"><button class="go" id="d-again">Play again</button><button id="d-look">Look at the board</button></div>`);
+  open(`<h2>${S.players[S.winner].name === 'You' ? 'You win!' : esc(S.players[S.winner].name) + ' wins'}</h2>${rows.map(({ p, i }) => {
+    const parts = [[S.verts.filter(v => v?.p === i && v.lvl === 1).length, 1, 'hut'], [S.verts.filter(v => v?.p === i && v.lvl === 2).length, 2, 'lighthouse'], [S.bells.filter(b => b.owner === i).length, 1, 'tide bell']];
+    return `<div class="rank" style="--c:${color(i)}"><b class="big">${p.pts}</b><div><b>${esc(p.name)}</b><em><u style="width:${Math.min(100, p.pts / S.target * 100)}%"></u></em><small>${parts.map(([n, , w]) => `${n} ${tr(w)}${n === 1 ? '' : 's'}`).join(', ')}, ${p.done} from commissions</small></div></div>`; }).join('')}<div class="row"><button class="go" id="d-again">Play again</button><button id="d-look">Look at the board</button></div>`);
   on('d-again', () => { dlg.close(); begin(); }); on('d-look', () => dlg.close());
 }
 function showTrade() {
@@ -244,6 +268,7 @@ function showRules() {
   <h3>The crab</h3><p>When the tide calls the crab, you send it to a tile. That tile stops producing, and you take a random card from someone next to it. Nobody ever discards their hand.</p>
   <h3>Trading</h3><p>Swap 3 matching cards for 1 at the harbour, or 2 for 1 if you have a hut on a 2:1 pier. Or trade with players on your turn.</p>
   ${board ? '<h3>Looking around</h3><p>Drag to turn the board, scroll or pinch to zoom, right-drag or use two fingers to slide.</p>' : ''}
+  <h3>Keyboard</h3><p>1, 2 and 3 build, T trades, U undoes, E ends your turn, M mutes.</p>
   <div class="row"><button class="go" id="d-ok">Got it</button></div>`));
   on('d-ok', () => dlg.close());
 }
@@ -275,30 +300,44 @@ $('commissions').onclick = e => { const b = e.target.closest('[data-com]'); if (
 $('actions').onclick = e => {
   const b = e.target.closest('button');
   if (!b || !myTurn()) return;
-  if (b.dataset.mode) { mode = mode === b.dataset.mode ? null : b.dataset.mode; render(); }
+  if (b.dataset.mode) { Sound.play('tap'); mode = mode === b.dataset.mode ? null : b.dataset.mode; render(); }
   else if (b.id === 'b-trade') showTrade();
-  else if (b.id === 'b-undo') { S = JSON.parse(undo.pop()); mode = null; next(); }
+  else if (b.id === 'b-undo') { Sound.play('undo'); S = JSON.parse(undo.pop()); mode = null; bellsRung = S.bells.filter(b => b.owner !== null).length; next(); }
   else if (b.id === 'b-end') move({ t: 'end' });
 };
 addEventListener('keydown', e => { if (e.key === 'Escape' && !dlg.open && mode) { mode = null; render(); } });
 on('b-rules', showRules); on('b-new', showNew);
-const soundLabel = () => { $('b-sound').textContent = prefs.sound ? 'Sound on' : 'Sound off'; };
-on('b-sound', () => { prefs.sound = !prefs.sound; soundLabel(); store(); });
+const soundLabel = () => { $('b-sound').textContent = prefs.sound ? 'Sound' : 'Muted'; soundOn(); };
+function mute() { prefs.sound = !prefs.sound; soundLabel(); store(); }
+function showSound() {
+  const row = (k, name) => `<label class="mix" for="s-${k}"><span>${name}</span><input type="range" id="s-${k}" min="0" max="1" step="0.05" value="${prefs.mix[k]}"></label>`;
+  open(`<h2>Sound</h2>${row('music', 'Music')}${row('nature', 'Nature')}${row('effects', 'Effects')}<div class="row"><button class="go" id="d-ok">Done</button><button id="d-mute" aria-pressed="${!prefs.sound}">${prefs.sound ? 'Mute all' : 'Unmute'}</button></div>`);
+  for (const k of ['music', 'nature', 'effects']) { $('s-' + k).oninput = e => { prefs.mix[k] = +e.target.value; soundOn(); }; $('s-' + k).onchange = () => { store(); if (k === 'effects') Sound.play('hut'); }; }
+  on('d-ok', () => dlg.close()); on('d-mute', () => { mute(); showSound(); });
+}
+on('b-sound', showSound);
+document.addEventListener('click', e => { if (e.target.closest('header button, dialog button, #view button')) Sound.play('tap'); });
+// Shortcuts: 1-3 build, T trade, U undo, E end turn, M mute
+addEventListener('keydown', e => {
+  if (dlg.open || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const k = e.key.toLowerCase(), q = { 1: '[data-mode=walk]', 2: '[data-mode=hut]', 3: '[data-mode=light]', t: '#b-trade', u: '#b-undo', e: '#b-end' }[k];
+  if (k === 'm') mute(); else if (q) { const b = document.querySelector(q); if (b && !b.disabled) { b.click(); if (/[123]/.test(k)) board?.el.focus({ preventScroll: true }); } }
+});
 
 function begin() {
   const seats = prefs.seats.map((p, i) => ({ name: p.name, bot: p.kind === 'bot', color: i, off: p.kind === 'off' })).filter(p => !p.off);
   S = G.newGame({ seats, target: prefs.target, level: prefs.level, map: prefs.map });
   viewer = Math.max(0, S.players.findIndex(p => !p.bot));
-  undo = []; mode = null; crabHex = null; curtain = false; drawnTide = -1; turnId++;
+  undo = []; mode = null; crabHex = null; curtain = false; drawnTide = -1; turnId++; bellsRung = 0; shownPts = null;
   if (S.players.filter(p => !p.bot).length > 1 && human(S.turn)) viewer = S.turn;
   next();
 }
 function start(d) {
   if (!d?.S) { try { d = JSON.parse(localStorage.getItem(KEY)); } catch {} }
-  if (d?.prefs) Object.assign(prefs, d.prefs);
+  if (d?.prefs) Object.assign(prefs, d.prefs, { mix: { ...prefs.mix, ...d.prefs.mix } });
   soundLabel(); applyLook();
   if (d?.S?.v !== 1) return begin();
-  S = d.S;
+  S = d.S; bellsRung = S.bells.filter(b => b.owner !== null).length;
   viewer = Math.max(0, S.players.findIndex(p => !p.bot));
   if (S.players.filter(p => !p.bot).length > 1 && human(S.turn) && S.phase !== 'over') curtain = true;
   next();

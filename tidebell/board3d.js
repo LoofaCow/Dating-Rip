@@ -152,7 +152,7 @@ const Board3D = (() => {
 
     const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 1, .1, 120);
     scene.background = new THREE.Color('#9fdcdf'); scene.fog = new THREE.Fog('#9fdcdf', 26, 62);
-    scene.add(new THREE.HemisphereLight('#dff6ff', '#3c7f86', 1.05));
+    const hemi = new THREE.HemisphereLight('#dff6ff', '#3c7f86', 1.05); scene.add(hemi);
     const sun = new THREE.DirectionalLight('#ffe6bd', 3.3);
     sun.position.set(-7, 11, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 30 });
@@ -163,10 +163,20 @@ const Board3D = (() => {
     const sailMat = mat;
     const shiny = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .16, metalness: .05 });
     const gold = new THREE.MeshStandardMaterial({ color: '#f5b21c', roughness: .3, metalness: .35 });
+    const petal = new THREE.MeshStandardMaterial({ color: '#6a6ff0', emissive: '#4d55ff', emissiveIntensity: .1, roughness: .5 });
     const pool = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .12, transparent: true, opacity: .86 });
+    const glowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5 }); // caps that light up after dark
+    glowMat.onBeforeCompile = s => { s.uniforms.uN = glowLevel; s.fragmentShader = 'uniform float uN;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor * vColor * uN * 2.4;'); };
+    const pieceMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75 }); // pieces keep their true colour after dark
+    pieceMat.onBeforeCompile = s => { s.uniforms.uN = glowLevel; s.fragmentShader = 'uniform float uN;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor * uN * .62;'); };
+    const haloMap = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.25, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+    })();
+    const haloMat = new THREE.SpriteMaterial({ map: haloMap, color: '#ffc766', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     const lampMat = new THREE.MeshBasicMaterial({ color: '#fff0a0' });
     const beamMat = new THREE.MeshBasicMaterial({ color: '#fff3b0', transparent: true, opacity: .2, depthWrite: false, side: THREE.DoubleSide });
-    const time = { value: 0 };
+    const time = { value: 0 }, glowLevel = { value: 0 };
     const sway = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6 });
     sway.onBeforeCompile = s => {
       s.uniforms.uT = time;
@@ -200,11 +210,12 @@ const Board3D = (() => {
     sea.receiveShadow = true; scene.add(sea);
 
     let world = null, mapKey = '', T = null, tokens = [], bells = [], boats = [], pieces = new Map(), rings = [], spots = [], hover = -1, ghost = null;
-    const crab = crabMesh(mat); crab.scale.setScalar(1.15); scene.add(crab);
+    let theme = null, themeName = null, ticker = null, crab = null;
+    const grounds = { beach: seaMat };
     let crabFrom = null, crabTo = null, crabT = 1;
     const spotGroup = new THREE.Group(); scene.add(spotGroup);
     const geos = {}; // finished models by kind and colour
-    const model = (kind, c) => (geos[kind + c] ??= { hut: hutGeo, light: lightGeo, walk: walkGeo }[kind](c));
+    const model = (kind, c) => (geos[themeName + kind + c] ??= (theme?.[kind] || { hut: hutGeo, light: lightGeo, walk: walkGeo }[kind])(c));
 
     /* Number discs */
     function tokenTexture(n, copies) {
@@ -241,9 +252,14 @@ const Board3D = (() => {
       tokens = []; bells = []; boats = []; rings = []; pieces.clear(); crabTo = null;
       T = Tidebell.topo(S);
       centres.value = T.H.map(h => new THREE.Vector2(h.x, h.y));
-      const land = kit(), gloss = kit(), weed = kit(), water = kit();
+      const land = kit(), gloss = kit(), weed = kit(), water = kit(), glow = kit(), kits = { land, gloss, weed, water, glow };
+      ticker = null;
+      if (crab) scene.remove(crab);
+      crab = theme ? theme.critter(mat) : crabMesh(mat); crab.scale.setScalar(1.15); scene.add(crab);
+      sea.material = grounds[themeName] ??= theme.ground(time, centres);
       S.hexes.forEach((h, i) => {
         const { x, y: z } = T.H[i], col = [['#2f7f50', '#4aa868'], ['#8a83a6', '#aea8c6'], ['#e9cf95', '#f6e3b4'], ['#ee8f85', '#ffb3a8'], ['#eed59c', '#fbe9bd']][h.type < 0 ? 4 : h.type];
+        if (theme) { theme.tile(h, i, x, z, kits); if (h.type >= 0) token(); return; }
         land.add(cyl(1, 1.2, LAND + .25, 6), ['#d9b878', '#ffe7ae'], { p: [x, (LAND - .25) / 2, z] });
         const wet = h.type === 2 || h.type < 0;
         if (!wet) land.add(cyl(.84, .89, TOP - LAND, 6), col, { p: [x, (LAND + TOP) / 2, z] });
@@ -269,36 +285,42 @@ const Board3D = (() => {
           if (h.type === 2) frond(weed, base, i * 9 + j);
           if (h.type === 3) clam(land, gloss, place(x + Math.cos(a) * r, TOP, z + Math.sin(a) * r, (hash(i, j, 5) - .5) * 1.4, .95 + hash(i, j, 7) * .3));
         }
+        token();
+        function token() {
         const copies = Tidebell.COPIES(h.num), g = new THREE.Group();
         g.add(shadowed(new THREE.Mesh(new THREE.CylinderGeometry(.27, .27, .05, 28).rotateX(PI / 2), new THREE.MeshStandardMaterial({ color: '#d9b36c', roughness: .7 }))));
         const face = new THREE.Mesh(new THREE.CircleGeometry(.255, 28), new THREE.MeshBasicMaterial({ map: tokenTexture(h.num, copies), toneMapped: false }));
         face.position.z = .027; g.add(face);
         g.position.set(x, TOP + .22, z); g.rotation.order = 'YXZ'; world.add(g);
         tokens.push({ g, num: h.num, hex: i, kick: 9 });
+        }
       });
       for (const v of S.piers) {
         const V = T.V[v]; let dx = 0, dz = 0;
         for (const h of V.hexes) { dx += V.x - T.H[h].x; dz += V.y - T.H[h].y; }
         const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
         const base = place(V.x, 0, V.y, Math.atan2(-dz, dx));
-        for (let j = 0; j < 9; j++) land.add(box(.075, .03, .24), j % 2 ? '#c08552' : '#a86f43', { p: [.18 + j * .09, .24, 0], base });
-        for (const x of [.3, .62, .92]) for (const z of [-.11, .11]) land.add(cyl(.022, .025, .5, 6), '#5f3b25', { p: [x, .1, z], base });
-        const s = labelSprite('2:1'); s.position.set(V.x + dx * .85, .62, V.y + dz * .85); world.add(s);
+        if (theme) theme.pier(kits, base, v);
+        else { for (let j = 0; j < 9; j++) land.add(box(.075, .03, .24), j % 2 ? '#c08552' : '#a86f43', { p: [.18 + j * .09, .24, 0], base });
+        for (const x of [.3, .62, .92]) for (const z of [-.11, .11]) land.add(cyl(.022, .025, .5, 6), '#5f3b25', { p: [x, .1, z], base }); }
+        const s = labelSprite('2:1'); s.position.set(V.x + dx * .85, theme ? .78 : .62, V.y + dz * .85); world.add(s);
       }
-      const bellGeo = new THREE.LatheGeometry([[0, 0], [.03, 0], [.055, -.03], [.07, -.1], [.085, -.14], [.115, -.17], [.1, -.17], [0, -.15]].map(p => new THREE.Vector2(...p)), 18);
+      const bellGeo = new THREE.LatheGeometry((theme?.bloom || [[0, 0], [.03, 0], [.055, -.03], [.07, -.1], [.085, -.14], [.115, -.17], [.1, -.17], [0, -.15]]).map(p => new THREE.Vector2(...p)), 18);
       S.bells.forEach(b => {
         const V = T.V[b.v], g = new THREE.Group(), k = kit();
-        k.add(lumpy(cyl(.2, .24, .1, 9), .1, b.v), ['#8d86a8', '#d9d4ea'], { p: [0, .04, 0] });
+        if (theme) theme.bellFrame(k, b.v);
+        else { k.add(lumpy(cyl(.2, .24, .1, 9), .1, b.v), ['#8d86a8', '#d9d4ea'], { p: [0, .04, 0] });
         for (const s of [-1, 1]) k.add(box(.035, .42, .05), WOOD, { p: [s * .15, .28, 0] });
-        k.add(box(.42, .045, .07), '#6b4129', { p: [0, .5, 0] });
+        k.add(box(.42, .045, .07), '#6b4129', { p: [0, .5, 0] }); }
         g.add(shadowed(new THREE.Mesh(k.geo(), mat)));
-        const bell = shadowed(new THREE.Mesh(bellGeo, gold)); bell.position.y = .47; bell.material.side = THREE.DoubleSide; g.add(bell);
-        const flag = shadowed(new THREE.Mesh(kit().add(cyl(.008, .008, .24, 5), DARK, { p: [0, .12, 0] }).geo(), mat)); flag.position.set(0, .52, 0);
+        const bell = shadowed(new THREE.Mesh(bellGeo, theme ? petal : gold)); bell.position.set(theme ? .08 : 0, theme ? .55 : .47, 0); bell.material.side = THREE.DoubleSide; g.add(bell);
+        const flag = shadowed(new THREE.Mesh(kit().add(cyl(.008, .008, .24, 5), DARK, { p: [0, .12, 0] }).geo(), mat)); flag.position.set(theme ? -.02 : 0, theme ? .55 : .52, 0);
         const cloth = new THREE.Mesh(box(.2, .12, .012), new THREE.MeshStandardMaterial({ roughness: .8 })); cloth.position.set(.1, .18, 0); flag.add(cloth);
         flag.visible = false; g.add(flag); g.position.set(V.x, LAND, V.y); world.add(g);
         bells.push({ g, bell, flag, cloth, owner: null, swing: 0 });
       });
-      for (const [k, m, cast] of [[land, mat, true], [gloss, shiny, true], [weed, sway, true], [water, pool, false]]) {
+      if (theme) ticker = theme.outside(world, T, S, time, kits, { haloMap });
+      for (const [k, m, cast] of [[glow, glowMat, false], [land, mat, true], [gloss, shiny, true], [weed, sway, true], [water, pool, false]]) {
         const mesh = new THREE.Mesh(k.geo(), m); mesh.castShadow = cast; mesh.receiveShadow = true; world.add(mesh);
       }
       const ringGeo = new THREE.RingGeometry(.8, .93, 6, 1, PI / 6).rotateX(-PI / 2);
@@ -306,10 +328,11 @@ const Board3D = (() => {
     }
 
     /* ---- Bring the scene in line with the game state ---- */
-    let pulse = 9, called = null;
+    let pulse = 9, called = null, nightGoal = 0, nightNow = null;
     const edgePose = e => { const a = T.V[T.E[e].a], b = T.V[T.E[e].b]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, -Math.atan2(b.y - a.y, b.x - a.x)]; };
-    function sync(S, { list, kind, fresh, newTide, color }) {
-      const key = S.hexes.map(h => h.q + ',' + h.r + ',' + h.type + ',' + h.num).join(';');
+    function sync(S, { list, kind, fresh, newTide, color, look = 'beach', night = 0 }) {
+      themeName = look; theme = Board3D.themes[look] || null; nightGoal = night; if (nightNow === null) nightNow = night;
+      const key = look + S.hexes.map(h => h.q + ',' + h.r + ',' + h.type + ',' + h.num).join(';');
       const isNew = key !== mapKey;
       if (isNew) { mapKey = key; buildWorld(S); fit(); if (!reduced) { cur.az = goal.az + .9; cur.zoom = 1.9; } }
       const want = new Map();
@@ -317,11 +340,12 @@ const Board3D = (() => {
       S.verts.forEach((x, v) => { if (x) want.set('v' + v + ':' + x.p + ':' + x.lvl, { kind: x.lvl === 2 ? 'light' : 'hut', p: x.p, v }); });
       for (const [k, o] of pieces) if (!want.has(k)) { world.remove(o.g); pieces.delete(k); }
       for (const [k, w] of want) if (!pieces.has(k)) {
-        const g = new THREE.Group(); g.add(shadowed(new THREE.Mesh(model(w.kind, color(w.p)), mat)));
+        const g = new THREE.Group(); g.add(shadowed(new THREE.Mesh(model(w.kind, color(w.p)), pieceMat)));
         if (w.kind === 'walk') { const [x, z, a] = edgePose(w.e); g.position.set(x, LAND, z); g.rotation.y = a; }
         else { g.position.set(T.V[w.v].x, LAND, T.V[w.v].y); g.scale.setScalar(1.12); }
         const o = { g, y: LAND, t: !isNew && !reduced && k.startsWith(fresh + ':') ? 0 : 1 };
-        if (w.kind === 'light') {
+        if (w.kind !== 'walk') { const s = new THREE.Sprite(haloMat); s.scale.setScalar(w.kind === 'light' ? 1.3 : .8); s.position.set(0, w.kind === 'light' ? (theme ? .5 : .74) : .2, theme && w.kind === 'hut' ? .2 : 0); g.add(s); }
+        if (w.kind === 'light' && !theme) {
           const lamp = new THREE.Mesh(new THREE.SphereGeometry(.055, 10, 8), lampMat); lamp.position.y = .735; g.add(lamp);
           o.beam = new THREE.Group(); o.beam.position.y = .735;
           for (const s of [-1, 1]) { const b = new THREE.Mesh(new THREE.ConeGeometry(.13, .75, 14, 1, true), beamMat); b.rotation.z = s * PI / 2; b.position.x = s * .42; o.beam.add(b); }
@@ -462,6 +486,19 @@ const Board3D = (() => {
       renderer.setPixelRatio(ratio); renderer.setSize(W, H); cam.aspect = W / H; cam.updateProjectionMatrix();
       if (!moved) { fit(); if (!first) Object.assign(cur, goal); }
     }
+    // Day, sunset, night: light, sky and glow all follow one number from 0 to 1
+    const col = (a, b, c) => [a, b, c].map(x => new THREE.Color(x)), tmp = new THREE.Color();
+    const SUN = col('#ffe6bd', '#ff9a4d', '#c3d2f5'), TOPL = col('#dff6ff', '#ffd2b8', '#8fa6d8'), LOW = col('#3c7f86', '#5a5a55', '#2b4250');
+    const skies = { beach: col('#9fdcdf', '#f5b58a', '#101d38') }; let shown = '';
+    function daylight(n) {
+      if (shown === themeName + n.toFixed(3)) return; shown = themeName + n.toFixed(3);
+      const a = n < .5 ? 0 : 1, f = n < .5 ? n * 2 : n * 2 - 1, mix = s => tmp.copy(s[a]).lerp(s[a + 1], f), num = (x, y, z) => { const v = [x, y, z]; return v[a] + (v[a + 1] - v[a]) * f; };
+      sun.color.copy(mix(SUN)); sun.intensity = num(3.3, 3, 1.25); hemi.color.copy(mix(TOPL)); hemi.groundColor.copy(mix(LOW)); hemi.intensity = num(1.05, .95, .85);
+      sun.position.set(num(-7, -10, 6), num(11, 6.5, 11), num(5, 3, 4)); seaMat.roughness = num(.22, .3, .55);
+      const sky = mix(skies[themeName] ??= col(...theme.sky)); scene.background.copy(sky); scene.fog.color.copy(sky);
+      glowLevel.value = Math.max(0, n - .3) * 1.4; haloMat.opacity = Math.max(0, n - .35) * 1.2; petal.emissiveIntensity = .1 + n * .9;
+      beamMat.opacity = .12 + n * .25;
+    }
     const bounce = t => t < .6 ? 1 - (t / .6) ** 2 : .12 * Math.sin((t - .6) / .4 * PI);
     function spot(h) { const a = cur.az; return [T.H[h].x + Math.sin(a) * .42, T.H[h].y + Math.cos(a) * .42]; }
     function frame(now) {
@@ -475,6 +512,8 @@ const Board3D = (() => {
       for (const k in goal) cur[k] += (goal[k] - cur[k]) * e;
       aim(cur);
       pulse += dt;
+      nightNow += (nightGoal - nightNow) * (reduced ? 1 : 1 - Math.exp(-dt * 1.3)); if (Math.abs(nightGoal - nightNow) < .002) nightNow = nightGoal;
+      daylight(nightNow); ticker?.(t, nightNow);
       const glow = pulse < 2.4 && !reduced ? .55 + .45 * Math.cos(pulse * 7) : .5;
       rings.forEach(r => { r.material.opacity = glow; });
       for (const k of tokens) {
@@ -494,7 +533,7 @@ const Board3D = (() => {
         const [x, z] = spot(crabTo), [fx, fz] = crabT < 1 ? spot(crabFrom) : [x, z], k = crabT * crabT * (3 - 2 * crabT);
         crab.position.set(fx + (x - fx) * k, TOP + .04 + Math.sin(k * PI) * 1.5 + Math.abs(Math.sin(t * 2.4)) * .02, fz + (z - fz) * k);
         crab.rotation.y = cur.az + Math.sin(t * .8) * .15;
-        crab.claws.forEach((c, i) => { c.rotation.z = Math.sin(t * 3 + i * 2) * .18; });
+        crab.tick?.(t); crab.claws?.forEach((c, i) => { c.rotation.z = Math.sin(t * 3 + i * 2) * .18; });
       }
       const p = reduced ? 1 : 1 + Math.sin(now / 190) * .13;
       for (const s of spots) if (s.k !== 'h') s.g.scale.setScalar(p);
@@ -511,5 +550,5 @@ const Board3D = (() => {
       stats: () => ({ ...renderer.info.render, ratio }),
     };
   }
-  return { create };
+  return { create, themes: {}, tools: { kit, box, cyl, ball, lumpy, place, hash, shadowed, LAND, TOP } };
 })();

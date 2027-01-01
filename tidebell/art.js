@@ -8,7 +8,14 @@ const Art = (() => {
     `<path d="M4 25 8 12l9-7 9 8 2 12z" fill="#7d769c"/><path d="m8 12 9-7 1 9-8 5z" fill="#c9c3dd"/><path d="m18 14 8-1 2 12H15z" fill="#5f587e"/>`,
     `<path d="M15 29C9 22 19 18 13 11 11 8 13 5 15 3c0 5 6 7 5 13-1 5-4 7-2 13z" fill="#0c7d6b"/><path d="M14 22c-6 0-8-4-8-8 5 0 8 3 8 8zM18 17c5 0 8-4 8-8-5 0-8 3-8 8z" fill="#35b985"/>`,
     `<path d="M3 17c0 8 6 11 13 11s13-3 13-11z" fill="#d9655d"/><path d="M3 15C4 6 10 3 16 3s12 3 13 12z" fill="#ffafa3"/><path d="M10 14 8 6M16 14V4M22 14l2-8" stroke="#d9655d" stroke-width="1.500"/><circle cx="16" cy="17" r="5.500" fill="#fffdf6"/><circle cx="14" cy="15" r="1.600" fill="#fff"/><path d="M12 20a5.500 5.500 0 0 0 9-1 7 7 0 0 1-9 1z" fill="#dccfe0"/>`];
-  const icon = r => `<svg viewBox="0 0 32 32" aria-hidden="true">${icons[r]}</svg>`;
+  const garden = [
+    `<path d="M4 27 24 7l3 3L7 29z" fill="#7b5231"/><path d="M4 27 24 7l1.500 1.500L5.500 28z" fill="#b5834f"/><path d="m14 17-2-9M19 12l8 1" stroke="#7b5231" stroke-width="2.500" stroke-linecap="round"/><path d="M12 9C6 9 5 4 6 2c5 0 7 3 6 7zM26 13c1 5 4 5 5 4 0-4-2-5-5-4z" fill="#5da43a"/>`,
+    `<ellipse cx="13" cy="20" rx="11" ry="8" fill="#6f7c88"/><ellipse cx="11" cy="17.500" rx="7" ry="4" fill="#b9c5cd"/><ellipse cx="24" cy="24" rx="6.500" ry="4.500" fill="#93877e"/><ellipse cx="23" cy="22.500" rx="3.500" ry="2" fill="#d9cfc4"/>`,
+    `<path d="M16 17c0 6 1 9 4 13" stroke="#3b7d2f" stroke-width="2.500" fill="none"/><path d="M16 17C8 14 8 5 12 4c2-.5 4 2 4 3 0-1 2-3.500 4-3 4 1 4 10-4 13z" fill="#6cc04e"/><path d="M16 17C8 21 2 17 3 13c.5-2 4-3 5-2 4 1 7 3 8 6zM16 17c8 4 14 0 13-4-.5-2-4-3-5-2-4 1-7 3-8 6z" fill="#3f9a3c"/>`,
+    `<path d="M16 3C10 12 7 15 7 20a9 9 0 0 0 18 0c0-5-3-8-9-17z" fill="#5db9e8"/><path d="M16 3C10 12 7 15 7 20c0 2 1 4 2 5.500C10 17 15 12 16 3z" fill="#a9e3fb"/><ellipse cx="12.500" cy="20" rx="2" ry="3.500" fill="#fff"/>`];
+  const toad = `<ellipse cy="5" rx="21" ry="13" fill="#7d8c37" stroke="${INK}" stroke-width="2"/><ellipse cy="10" rx="14" ry="7" fill="#f0e3ac"/><circle cx="-9" cy="-9" r="7" fill="#7d8c37" stroke="${INK}" stroke-width="2"/><circle cx="9" cy="-9" r="7" fill="#7d8c37" stroke="${INK}" stroke-width="2"/><circle cx="-9" cy="-9" r="4.500" fill="#ffcf3a"/><circle cx="9" cy="-9" r="4.500" fill="#ffcf3a"/><path d="M-12-9h6M6-9h6" stroke="#1c1608" stroke-width="2.500"/><path d="M-13 3q13 7 26 0" stroke="${INK}" stroke-width="2" fill="none" stroke-linecap="round"/>`;
+  let look = 'beach';
+  const icon = r => `<svg viewBox="0 0 32 32" aria-hidden="true">${(look === 'garden' ? garden : icons)[r]}</svg>`;
   const at = (x, y, k, g, cls = '') => `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k})"><g class="${cls}">${g}</g></g>`;
 
   const mangrove = `<path d="M-1 12C-2 5-1 0 0-5M0 4c-4 2-6 5-7 9M0 4c4 2 6 5 7 9" stroke="#7a4b30" stroke-width="2.500" fill="none"/><path d="M-13-3C-14-13-6-19 0-18c8-1 14 6 13 15-4 4-8 1-13 3-5-1-9 1-13-3z" fill="#1f6f47"/><path d="M-12-6c0-8 6-12 12-11 3 0 5 1 7 3-6 0-13 3-19 8z" fill="#69c07a"/>`;
@@ -35,5 +42,5 @@ const Art = (() => {
     const X = x + dx * 30, Y = y + dy * 30;
     return `<path d="M${x} ${y}L${X} ${Y}" stroke="${INK}" stroke-width="12"/><path d="M${x} ${y}L${X} ${Y}" stroke="#c98a58" stroke-width="8"/><path d="M${x} ${y}L${X} ${Y}" stroke="#7a4b30" stroke-width="8" stroke-dasharray="1.500 5"/><circle cx="${X}" cy="${Y}" r="13" fill="#fffdf6" stroke="${INK}" stroke-width="2.500"/><text x="${X}" y="${Y + 5}" font-size="14" fill="${INK}">2:1</text>`;
   };
-  return { COLORS, INK, CARD, icon, icons, at, tile, pts, hut, light, bell, crab, pier, crabIcon: `<svg viewBox="-27 -21 54 40" aria-label="crab">${crab}</svg>` };
+  return { COLORS, INK, CARD, icon, icons, at, tile, pts, hut, light, bell, crab, pier, get crabIcon() { return `<svg viewBox="-27 -21 54 40" aria-label="${look === 'garden' ? 'toad' : 'crab'}">${look === 'garden' ? toad : crab}</svg>`; }, setLook(l) { look = l; } };
 })();

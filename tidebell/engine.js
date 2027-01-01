@@ -82,11 +82,14 @@ const Tidebell = (() => {
     return d;
   }
 
-  function makeMap(s) {
-    // Grow a ragged island of 20 tiles: every coast is different.
+  function makeMap(s, shape) {
+    // 'even': a regular hexagon, 19 tiles in rows of 3-4-5-4-3.
+    // 'wild': a ragged island of 20 tiles, with a different coast every time.
+    const even = shape !== 'wild';
     const cells = [[0, 0]], k = c => c.join(), inSet = new Set(['0,0']);
+    if (even) for (let q = -2; q <= 2; q++) for (let r = -2; r <= 2; r++) if ((q || r) && Math.abs(q + r) <= 2) cells.push([q, r]);
     const nb = c => DIRS.map(d => [c[0] + d[0], c[1] + d[1]]);
-    while (cells.length < 20) {
+    while (!even && cells.length < 20) {
       const f = {};
       for (const c of cells) for (const n of nb(c)) {
         if (!inSet.has(k(n)) && Math.max(Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[0] + n[1])) <= 3) (f[k(n)] ??= { c: n, w: 0 }).w++;
@@ -95,7 +98,7 @@ const Tidebell = (() => {
       const c = pick(s, list);
       cells.push(c); inSet.add(k(c));
     }
-    const types = [0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, -1, -1];
+    const types = [0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, -1, ...(even ? [] : [-1])];
     let best = null, bestBad = 1e9;
     for (let tries = 0; tries < 250 && bestBad; tries++) {
       const ty = shuffle(s, types.slice());
@@ -126,14 +129,19 @@ const Tidebell = (() => {
     };
     const all = T.V.map((_, i) => i);
     s.bells = spread(all.filter(v => T.V[v].hexes.length === 3), 4, 5, []).map(v => ({ v, owner: null }));
-    s.piers = spread(all.filter(v => T.V[v].hexes.length < 3), 6, 5, s.bells.map(b => b.v));
+    const coast = all.filter(v => T.V[v].hexes.length < 3);
+    if (even) { // the coast has 30 corners, so six piers sit exactly five apart
+      coast.sort((a, b) => Math.atan2(T.V[a].y, T.V[a].x) - Math.atan2(T.V[b].y, T.V[b].x));
+      const at = Math.floor(rand(s) * 5);
+      s.piers = coast.filter((_, i) => i % 5 === at);
+    } else s.piers = spread(all.filter(v => T.V[v].hexes.length < 3), 6, 5, s.bells.map(b => b.v));
     s.verts = T.V.map(() => null);
     s.edges = T.E.map(() => null);
   }
 
-  function newGame({ seats, target = 12, seed = (Math.random() * 2 ** 31) | 0, level = 'sharp' }) {
+  function newGame({ seats, target = 12, seed = (Math.random() * 2 ** 31) | 0, level = 'sharp', map = 'even' }) {
     const s = { v: 1, rng: seed | 0, target, level, log: [], round: 1 };
-    makeMap(s);
+    makeMap(s, map);
     s.players = seats.map(p => ({ name: p.name, bot: !!p.bot, color: p.color, res: [0, 0, 0, 0], pts: 0, done: 0 }));
     s.bag = []; s.deck = []; s.board = [];
     s.first = Math.floor(rand(s) * seats.length);

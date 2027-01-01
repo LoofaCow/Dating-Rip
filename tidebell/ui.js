@@ -11,7 +11,7 @@ const WORDS = { garden: {
 const PATTERN = { garden: new RegExp(Object.keys(WORDS.garden).sort((a, b) => b.length - a.length).join('|'), 'g') };
 const tr = t => { const w = WORDS[prefs.look]; return (w ? t.replace(PATTERN[prefs.look], m => w[m]) : t).replace(/\b([2-9]|\d\d+) (twig|pebble|dewdrop|pearl)\b/g, '$1 $2s'); };
 let S, mode = null, undo = [], timer = 0, viewer = 0, crabHex = null, fresh = '', drawnTide = -1, turnId = 0, curtain = false;
-let prefs = { sound: true, speed: 650, seats: [{ name: 'You', kind: 'human' }, { name: 'Marlow', kind: 'bot' }, { name: 'Odette', kind: 'bot' }, { name: 'Finch', kind: 'bot' }], target: 12, level: 'sharp', look: 'garden', light: 'auto' };
+let prefs = { sound: true, speed: 650, seats: [{ name: 'You', kind: 'human' }, { name: 'Marlow', kind: 'bot' }, { name: 'Odette', kind: 'bot' }, { name: 'Finch', kind: 'bot' }], target: 12, level: 'sharp', look: 'garden', light: 'auto', map: 'even' };
 
 const store = () => { try { localStorage.setItem(KEY, JSON.stringify({ S, prefs })); } catch {} };
 const color = p => Art.COLORS[S.players[p].color].c;
@@ -57,7 +57,8 @@ function next() {
   if (S.phase === 'over') return showWin();
   if (curtain) return showCurtain();
   if (S.offer) return showOffer();
-  if (!human(S.turn)) timer = setTimeout(() => {
+  if (!human(S.turn)) timer = setTimeout(function bot() {
+    if (dlg.open) { timer = setTimeout(bot, 200); return; } // never change the game under an open menu
     const who = S.turn, was = S.phase, m = G.botStep(S);
     fresh = m.t === 'walk' ? 'e' + m.e : m.t === 'hut' || m.t === 'light' ? 'v' + m.v : '';
     after(m, who, was, null);
@@ -249,14 +250,14 @@ function showRules() {
 function showNew() {
   const opt = (v, list) => list.map(([a, b]) => `<option value="${a}" ${String(a) === String(v) ? 'selected' : ''}>${b}</option>`).join('');
   open(`<h2>New game</h2>${prefs.seats.map((p, i) => `<div class="seat" style="--c:${Art.COLORS[i].c}"><i></i><input id="n${i}" maxlength="14" aria-label="Player ${i + 1} name" value="${esc(p.name)}"><select id="k${i}" aria-label="Player ${i + 1} type">${opt(p.kind, [['human', 'Human'], ['bot', 'Bot'], ['off', 'Empty']])}</select></div>`).join('')}
-    <div class="row"><label>Play to<select id="n-target">${opt(prefs.target, [[9, '9, quick'], [12, '12, standard'], [15, '15, long']])}</select></label><label>Bots<select id="n-level">${opt(prefs.level, [['relaxed', 'Relaxed'], ['sharp', 'Sharp']])}</select></label><label>Bot speed<select id="n-speed">${opt(prefs.speed, [[1100, 'Slow'], [650, 'Normal'], [200, 'Fast']])}</select></label></div>
-    <p>Two or more humans share this device and pass it round.</p><p id="n-err" class="short"></p><div class="row"><button class="go" id="d-go">Start on a new map</button><button id="d-close">Cancel</button></div>`);
+    <div class="row"><label>Map<select id="n-map">${opt(prefs.map, [['even', 'Full hexagon'], ['wild', 'Wild coast']])}</select></label><label>Play to<select id="n-target">${opt(prefs.target, [[9, '9, quick'], [12, '12, standard'], [15, '15, long']])}</select></label><label>Bots<select id="n-level">${opt(prefs.level, [['relaxed', 'Relaxed'], ['sharp', 'Sharp']])}</select></label><label>Bot speed<select id="n-speed">${opt(prefs.speed, [[1100, 'Slow'], [650, 'Normal'], [200, 'Fast']])}</select></label></div>
+    <p>Two or more humans share this device and pass it round.</p><p id="n-err" class="short"></p><div class="row"><button class="go" id="d-go">Start game</button><button id="d-close">Cancel</button></div>`);
   on('d-close', () => dlg.close());
   on('d-go', () => {
     const seats = prefs.seats.map((p, i) => ({ name: $('n' + i).value.trim() || 'Player ' + (i + 1), kind: $('k' + i).value }));
     const live = seats.filter(p => p.kind !== 'off');
     if (live.length < 2 || !live.some(p => p.kind === 'human')) { $('n-err').textContent = 'You need at least two players, one of them human.'; return; }
-    Object.assign(prefs, { seats, target: +$('n-target').value, level: $('n-level').value, speed: +$('n-speed').value });
+    Object.assign(prefs, { seats, target: +$('n-target').value, level: $('n-level').value, speed: +$('n-speed').value, map: $('n-map').value });
     dlg.close(); begin();
   });
 }
@@ -286,7 +287,7 @@ on('b-sound', () => { prefs.sound = !prefs.sound; soundLabel(); store(); });
 
 function begin() {
   const seats = prefs.seats.map((p, i) => ({ name: p.name, bot: p.kind === 'bot', color: i, off: p.kind === 'off' })).filter(p => !p.off);
-  S = G.newGame({ seats, target: prefs.target, level: prefs.level });
+  S = G.newGame({ seats, target: prefs.target, level: prefs.level, map: prefs.map });
   viewer = Math.max(0, S.players.findIndex(p => !p.bot));
   undo = []; mode = null; crabHex = null; curtain = false; drawnTide = -1; turnId++;
   if (S.players.filter(p => !p.bot).length > 1 && human(S.turn)) viewer = S.turn;

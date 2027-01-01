@@ -251,7 +251,7 @@ const Board3D = (() => {
       world = new THREE.Group(); scene.add(world);
       tokens = []; bells = []; boats = []; rings = []; pieces.clear(); crabTo = null;
       T = Tidebell.topo(S);
-      centres.value = T.H.map(h => new THREE.Vector2(h.x, h.y));
+      centres.value = Array.from({ length: 20 }, (_, i) => { const h = T.H[i] || T.H[0]; return new THREE.Vector2(h.x, h.y); }); // the shader expects 20
       const land = kit(), gloss = kit(), weed = kit(), water = kit(), glow = kit(), kits = { land, gloss, weed, water, glow };
       ticker = null;
       if (crab) scene.remove(crab);
@@ -418,11 +418,12 @@ const Board3D = (() => {
       cam.position.set(o.x + Math.sin(o.az) * c * d, LAND + Math.sin(o.el) * d, o.z + Math.cos(o.az) * c * d);
       cam.lookAt(o.x, LAND, o.z); cam.updateMatrixWorld();
     };
+    const reach = (v, h) => 1.1 / Math.hypot(v.x - h.x, v.y - h.y); // how far the piers reach past the coast
     function fit(elev) { // frame the whole island, leaving room for the status line
       if (!T) return;
       const o = { az: 0, el: elev ?? (W < H ? 1.08 : .92), zoom: 1, x: 0, z: 0 };
       const top = 1 - 2 * 58 / H, bottom = -1 + 2 * (W < 640 ? 54 : 20) / H, pts = T.V.flatMap(v => [[v.x, 0, v.y], [v.x, .9, v.y]]);
-      const sp = T.V.length ? T.V : []; for (const v of sp) if (v.hexes.length < 3) { const h = T.H[v.hexes[0]]; pts.push([v.x + (v.x - h.x) * .8, .6, v.y + (v.y - h.y) * .8]); }
+      const sp = T.V.length ? T.V : []; for (const v of sp) if (v.hexes.length < 3) { const h = T.H[v.hexes[0]]; const o = reach(v, h); pts.push([v.x + o * (v.x - h.x), 1, v.y + o * (v.y - h.y)], [v.x + o * (v.x - h.x), .3, v.y + o * (v.y - h.y)]); }
       home.d = 14;
       for (let i = 0; i < 24; i++) {
         aim(o);

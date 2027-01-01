@@ -15,23 +15,26 @@ function play(n, seed, opt = {}) {
   return s;
 }
 
-for (const n of [2, 3, 4]) test(`bots finish ${n}-player games`, () => {
+for (const map of ['even', 'wild']) for (const n of [2, 3, 4]) test(`bots finish ${n}-player games on the ${map} map`, () => {
   const rounds = [], wins = Array(n).fill(0), margins = [];
   for (let seed = 1; seed <= 150; seed++) {
-    const s = play(n, seed);
+    const s = play(n, seed, { map });
     assert.equal(s.phase, 'over', 'seed ' + seed + ' never ended');
     rounds.push(s.round); wins[(s.winner - s.first + n) % n]++;
     const p = s.players.map(x => x.pts).sort((a, b) => b - a); margins.push(p[0] - p[1]);
   }
   rounds.sort((a, b) => a - b);
-  console.log(`${n}p rounds median ${rounds[75]} (p10 ${rounds[15]}, p90 ${rounds[135]}), wins by seat order ${wins}, avg margin ${(T.sum(margins) / 150).toFixed(1)}`);
+  console.log(`${map} ${n}p rounds median ${rounds[75]} (p10 ${rounds[15]}, p90 ${rounds[135]}), wins by seat order ${wins}, avg margin ${(T.sum(margins) / 150).toFixed(1)}`);
 });
 
 test('relaxed bots finish too', () => { for (let i = 0; i < 40; i++) assert.equal(play(4, i, { level: 'relaxed' }).phase, 'over'); });
 
 test('maps have all their bells, piers and numbers', () => {
-  for (let seed = 0; seed < 300; seed++) {
-    const s = T.newGame({ seats: seats(4), seed });
+  for (let seed = 0; seed < 300; seed++) for (const map of ['even', 'wild']) {
+    const s = T.newGame({ seats: seats(4), seed, map });
+    const rows = {}; s.hexes.forEach(h => { rows[h.r] = (rows[h.r] || 0) + 1; });
+    if (map === 'even') assert.deepEqual(Object.keys(rows).map(Number).sort((a, b) => a - b).map(r => rows[r]), [3, 4, 5, 4, 3]);
+    assert.equal(new Set(s.piers).size, 6); assert(s.bells.every(b => !s.piers.includes(b.v)));
     assert.equal(s.bells.length, 4); assert.equal(s.piers.length, 6);
     assert.equal(s.hexes.filter(h => h.num).length, 18);
   }

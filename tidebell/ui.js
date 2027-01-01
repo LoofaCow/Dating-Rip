@@ -72,7 +72,7 @@ function render() {
     const k = G.COMMISSIONS[c], ok = main && !S.delivered && G.has(me.res, k.cost);
     return `<button class="com" data-com="${i}" ${ok ? '' : 'disabled'}><b>${k.name}<span class="big">+${k.pts}</span></b>${costs(k.cost, me.res)}</button>`;
   }).join('');
-  $('log').innerHTML = S.log.slice(-40).reverse().map(l => `<li><b>${esc(S.players[l.p].name)}</b> ${esc(l.t)}</li>`).join('');
+  $('log').innerHTML = S.log.slice(-40).reverse().map(l => `<li><b>${esc(S.players[l.p].name)}</b> ${esc(S.players[l.p].name === 'You' ? l.t.replace(/^(\w+)s\b/, '$1').replace(' and takes ', ' and take ') : l.t)}</li>`).join('');
   $('hand').innerHTML = G.RES.map((r, i) => `<div class="card ${curtain || me.res[i] ? '' : 'zero'}" style="background:${Art.CARD[i]}">${Art.icon(i)}<span class="big">${curtain ? '?' : me.res[i]}</span>${NAMES[r]}</div>`).join('');
   const can = { walk: G.walkSpots, hut: G.hutSpots, light: G.lightSpots };
   $('actions').innerHTML = [['walk', 'Boardwalk'], ['hut', 'Hut'], ['light', 'Lighthouse']].map(([k, n]) =>
@@ -80,7 +80,7 @@ function render() {
     `<button id="b-trade" ${main && G.sum(me.res) ? '' : 'disabled'}>Trade</button><button id="b-undo" ${undo.length && mine ? '' : 'disabled'}>Undo</button><button id="b-end" class="go" ${main ? '' : 'disabled'}>End turn</button>`;
   const vs = crabHex === null ? [] : G.victims(S, crabHex, S.turn);
   $('picker').innerHTML = vs.map(v => `<button data-victim="${v}">Take a card from ${esc(S.players[v].name)}</button>`).join('');
-  drawBoard(mine);
+  if (board) draw3D(mine); else drawBoard(mine);
   document.querySelector('header').dataset.round = S.round;
 }
 function status() {
@@ -94,6 +94,33 @@ function status() {
   if (mode) return w + { walk: 'Pick where the boardwalk goes', hut: 'Pick a corner for your hut', light: 'Pick a hut to upgrade' }[mode];
   return w + 'Your turn. Build, trade, deliver or end turn';
 }
+/* The 3D board asks for legal spots as data and hands back the one chosen. */
+let board = null;
+try { board = Board3D.create($('stage'), { reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, onPick: s => choose(s), onHover: s => { $('status').textContent = s.label; } }); window.tidebell = { board }; }
+catch (e) { console.warn('No WebGL, using the flat board', e); $('stage').hidden = $('view').hidden = true; $('board').removeAttribute('hidden'); }
+function choose({ k, id }) {
+  if (!myTurn()) return;
+  if (k === 'e') return move({ t: 'walk', e: id });
+  if (k === 'v') return move({ t: mode === 'light' ? 'light' : 'hut', v: id });
+  const vs = G.victims(S, id, S.turn);
+  if (vs.length > 1) { crabHex = id; render(); } else move({ t: 'crab', h: id, victim: vs[0] });
+}
+function draw3D(mine) {
+  const T = G.topo(S), kind = !mine ? null : S.phase === 'setupHut' ? 'hut' : S.phase === 'setupWalk' ? 'walk' : S.phase === 'main' ? mode : S.phase === 'crab' && crabHex === null ? 'crab' : null;
+  const near = v => T.V[v].hexes.map(h => S.hexes[h]).filter(h => h.num).map(h => `${G.RES[h.type]} ${h.num}`).join(', ') || 'the lagoon';
+  const list = kind === 'walk' ? G.walkSpots(S, S.turn).map(id => ({ k: 'e', id, label: `Boardwalk between ${near(T.E[id].a)} and ${near(T.E[id].b)}` }))
+    : kind === 'hut' || kind === 'light' ? (kind === 'hut' ? G.hutSpots(S, S.turn, S.phase === 'setupHut') : G.lightSpots(S, S.turn)).map(id => ({ k: 'v', id, label: `Corner by ${near(id)}` }))
+    : kind === 'crab' ? S.hexes.flatMap((h, id) => (h.type >= 0 && id !== S.crab ? [{ k: 'h', id, label: `Send the crab to ${G.RES[h.type]} ${h.num}` }] : [])) : [];
+  const newTide = S.tide !== null && drawnTide !== turnId;
+  board.sync(S, { list, kind, fresh, newTide, color });
+  if (newTide) {
+    $('fx').innerHTML = (S.harvest || []).map(g => { const [x, y] = board.vertexOnScreen(g.v); return `<span style="left:${x}px;top:${y}px">${Art.icon(g.type)}</span>`; }).join('');
+    drawnTide = turnId;
+  }
+  fresh = '';
+}
+on2('b-home', () => board?.reset()); on2('b-top', () => board?.top());
+function on2(id, f) { $(id).onclick = f; }
 function drawBoard(mine) {
   const T = G.topo(S), P = o => [o.x * Z, o.y * Z];
   const xs = T.V.map(v => v.x * Z), ys = T.V.map(v => v.y * Z), pad = 48;
@@ -192,6 +219,7 @@ function showRules() {
   <h3>Other points</h3><p>Be the first to reach a tide bell with a boardwalk: 1 point. Deliver a commission, one per turn: 1 or 2 points.</p>
   <h3>The crab</h3><p>When the tide calls the crab, you send it to a tile. That tile stops producing, and you take a random card from someone next to it. Nobody ever discards their hand.</p>
   <h3>Trading</h3><p>Swap 3 matching cards for 1 at the harbour, or 2 for 1 if you have a hut on a 2:1 pier. Or trade with players on your turn.</p>
+  ${board ? '<h3>Looking around</h3><p>Drag to turn the board, scroll or pinch to zoom, right-drag or use two fingers to slide.</p>' : ''}
   <div class="row"><button class="go" id="d-ok">Got it</button></div>`);
   on('d-ok', () => dlg.close());
 }
@@ -214,12 +242,8 @@ function showNew() {
 $('board').addEventListener('click', e => {
   const t = e.target.closest('[data-e],[data-v],[data-h]');
   if (!t || !myTurn()) return;
-  if (t.dataset.e) move({ t: 'walk', e: +t.dataset.e });
-  else if (t.dataset.v) move({ t: mode === 'light' ? 'light' : 'hut', v: +t.dataset.v });
-  else {
-    const h = +t.dataset.h, vs = G.victims(S, h, S.turn);
-    if (vs.length > 1) { crabHex = h; render(); } else move({ t: 'crab', h, victim: vs[0] });
-  }
+  const k = ['e', 'v', 'h'].find(k => k in t.dataset);
+  choose({ k, id: +t.dataset[k] });
 });
 $('board').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
 $('picker').onclick = e => { const b = e.target.closest('[data-victim]'); if (b) move({ t: 'crab', h: crabHex, victim: +b.dataset.victim }); };

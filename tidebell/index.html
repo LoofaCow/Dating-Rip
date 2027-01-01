@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Tidebell</title>
-<meta name="claude:search" content="Tidebell is an original hex-tile strategy board game for one to four players against bots or passing one device around. Players harvest timber, stone, kelp and pearls, lay boardwalks, build stilt huts and lighthouses, trade, deliver commissions and ring tide bells. Bright illustrated sea and island board with a visible tide forecast. A settlement-building, resource-trading game.">
+<meta name="claude:search" content="Tidebell is an original hex-tile strategy board game for one to four players against bots or passing one device around. Players harvest timber, stone, kelp and pearls, lay boardwalks, build stilt huts and lighthouses, trade, deliver commissions and ring tide bells. Bright 3D sea and island board with an orbiting camera and a visible tide forecast. A settlement-building, resource-trading game.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
 <link rel="stylesheet" href="style.css">
@@ -15,7 +15,10 @@
   <section id="players" aria-label="Players"></section>
   <main>
     <p id="status" role="status"></p>
-    <svg id="board" role="group" aria-label="Game board"></svg>
+    <div id="stage"></div>
+    <svg id="board" role="group" aria-label="Game board" hidden></svg>
+    <div id="fx" aria-hidden="true"></div>
+    <div id="view"><button id="b-home">Reset view</button><button id="b-top">Top view</button></div>
     <div id="picker"></div>
   </main>
   <aside>
@@ -32,5 +35,7 @@
 <dialog id="dlg"></dialog>
 <script src="engine.js"></script>
 <script src="art.js"></script>
+<script src="three.min.js"></script>
+<script src="board3d.js"></script>
 <script src="ui.js"></script>
 </body></html>
